@@ -17,7 +17,7 @@ SUGGESTIONS = [
     "Can I work from abroad for a few weeks?",
     "Who needs to approve a £1,200 expense claim?",
     "What should I do if my laptop is stolen?",
-    "How much paternity leave is there?",
+    "كم يوم إجازة سنوية يحصل عليها الموظف بدوام كامل؟",
 ]
 STOPWORDS = set("a an and are as at be by can do does for from has have how i if in is it me my of on or should the to was what when where which who why will with you your".split())
 
@@ -38,6 +38,7 @@ st.markdown(
 .conf.medium {background:#fff3d6; color:#8a5a00;}
 .conf.low {background:#f1f3f6; color:#596170;}
 .answer {font-size: 1.04rem; line-height: 1.65;}
+.answer[dir="rtl"] {font-size: 1.12rem; line-height: 1.9; text-align: right;}
 .caret {color:#257de0; animation: blink 1s step-end infinite;}
 @keyframes blink {50% {opacity: 0;}}
 .badges {display:flex; gap:.4rem; flex-wrap:wrap; margin:.6rem 0 .2rem;}
@@ -122,10 +123,24 @@ def source_card(src: dict, query: str, answer: str = "") -> str:
 
 
 def render_response(res: dict):
-    if res.get("search_query") and res["search_query"] != res.get("question"):
+    arabic = res.get("language") == "ar"
+    if arabic:
+        st.caption(f"Asked in Arabic · searched the English policies as: *{res['search_query']}*")
+    elif res.get("search_query") and res["search_query"] != res.get("question"):
         st.caption(f"Follow-up understood as: *{res['search_query']}*")
     if res["answerable"]:
-        st.markdown(f'<div class="answer">{render_answer_text(res["answer"], res["sources"])}</div>', unsafe_allow_html=True)
+        direction = ' dir="rtl" lang="ar"' if arabic else ""
+        st.markdown(f'<div class="answer"{direction}>{render_answer_text(res["answer"], res["sources"])}</div>', unsafe_allow_html=True)
+        if res.get("answer_original"):
+            with st.expander("English original"):
+                st.markdown(f'<div class="answer">{render_answer_text(res["answer_original"], res["sources"])}</div>', unsafe_allow_html=True)
+    elif arabic:
+        st.markdown(
+            f'<div class="refusal" dir="rtl" lang="ar"><b>{html.escape(res["answer"])}</b><br>'
+            "لم يعثر PolicyPilot على دليل لهذا السؤال في السياسات المفهرسة، لذلك لن يخمّن الإجابة. "
+            "جرّب إعادة صياغة السؤال أو تواصل مع فريق الموارد البشرية.</div>",
+            unsafe_allow_html=True,
+        )
     else:
         st.markdown(
             '<div class="refusal"><b>Not covered by your documents.</b><br>'
@@ -150,8 +165,8 @@ def render_response(res: dict):
     label = "Sources" if res["answerable"] else "Closest passages found"
     if sources:
         with st.expander(f"{label} ({len(sources)})", expanded=res["answerable"]):
-            answer = res["answer"] if res["answerable"] else ""
-            st.markdown("".join(source_card(s, res["question"], answer) for s in sources), unsafe_allow_html=True)
+            answer = (res.get("answer_original") or res["answer"]) if res["answerable"] else ""
+            st.markdown("".join(source_card(s, res["search_query"], answer) for s in sources), unsafe_allow_html=True)
 
 
 def conversation_markdown(messages: list[dict]) -> str:
@@ -233,7 +248,7 @@ tab_ask, tab_search, tab_eval = st.tabs(["💬 Ask", "🔎 Explore retrieval", "
 with tab_ask:
     st.session_state.setdefault("messages", [])
     chat_box = st.container()
-    question = st.chat_input("Ask about leave, expenses, remote work, security…")
+    question = st.chat_input("Ask about leave, expenses, remote work, security… (English or العربية)")
     question = question or st.session_state.pop("pending", None)
     if not st.session_state.messages and not question:
         chat_box.markdown("**Try one of these:**")
@@ -246,7 +261,7 @@ with tab_ask:
     for m in st.session_state.messages:
         with chat_box.chat_message(m["role"], avatar="🧑" if m["role"] == "user" else "🧭"):
             if m["role"] == "user":
-                st.markdown(m["content"])
+                st.markdown(f"<div dir=\"auto\">{html.escape(m['content'])}</div>", unsafe_allow_html=True)
             else:
                 render_response(m["response"])
 
@@ -254,21 +269,23 @@ with tab_ask:
         history = [m["content"] for m in st.session_state.messages if m["role"] == "user"][-5:]
         st.session_state.messages.append({"role": "user", "content": question})
         with chat_box.chat_message("user", avatar="🧑"):
-            st.markdown(question)
+            st.markdown(f"<div dir=\"auto\">{html.escape(question)}</div>", unsafe_allow_html=True)
         with chat_box.chat_message("assistant", avatar="🧭"):
             status_line, live = st.empty(), st.empty()
             status_line.caption("Searching your policies…")
-            response, partial, sources = None, "", []
+            response, partial, sources, rtl = None, "", [], ""
             try:
                 for event in api.ask_stream(question, top_k=top_k, mode=mode, history=history or None):
                     if event["type"] == "sources":
                         sources = event["sources"]
+                        rtl = ' dir="rtl" lang="ar"' if event.get("language") == "ar" else ""
                         if event["passes_gate"]:
-                            status_line.caption(f"Found evidence in {len(sources)} passages. Writing the answer…")
+                            action = "Translating the answer" if rtl else "Writing the answer"
+                            status_line.caption(f"Found evidence in {len(sources)} passages. {action}…")
                     elif event["type"] == "delta":
                         partial += event["text"]
                         live.markdown(
-                            f'<div class="answer">{render_answer_text(partial, sources)}<span class="caret">▍</span></div>',
+                            f'<div class="answer"{rtl}>{render_answer_text(partial, sources)}<span class="caret">▍</span></div>',
                             unsafe_allow_html=True,
                         )
                     else:
