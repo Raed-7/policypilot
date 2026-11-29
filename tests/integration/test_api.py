@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -46,6 +48,24 @@ def test_ask_uses_history_for_follow_ups(client):
     assert client.post("/ask", json={"question": "What about part-time staff?"}).json()["search_query"] == (
         "What about part-time staff?"
     )
+
+
+def test_ask_stream_sends_sources_text_and_final_answer(client):
+    question = "How many days of annual leave do full-time employees get?"
+    with client.stream("POST", "/ask/stream", json={"question": question}) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("application/x-ndjson")
+        events = [json.loads(line) for line in r.iter_lines() if line]
+    assert events[0]["type"] == "sources" and events[0]["passes_gate"]
+    assert all(s["support"] is not None for s in events[0]["sources"])
+    deltas = [e for e in events if e["type"] == "delta"]
+    assert deltas
+    final = events[-1]
+    assert final["type"] == "answer"
+    assert "".join(d["text"] for d in deltas).strip() == final["answer"]
+    assert final == {"type": "answer", **client.post("/ask", json={"question": question}).json()} | {
+        "latency_ms": final["latency_ms"]
+    }
 
 
 def test_ask_validates_input(client):

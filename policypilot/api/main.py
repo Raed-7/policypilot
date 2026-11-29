@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from policypilot import __version__
 from policypilot.api.schemas import (
@@ -20,7 +21,7 @@ from policypilot.api.schemas import (
 from policypilot.config import get_settings
 from policypilot.ingestion import SUPPORTED_EXTENSIONS, UnsupportedFileType
 from policypilot.models import RetrievedChunk
-from policypilot.pipeline import PolicyPilot, confidence_label
+from policypilot.pipeline import Answer, PolicyPilot, confidence_label
 
 logger = logging.getLogger("policypilot")
 
@@ -126,11 +127,8 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
         hits = pp.search(req.query, req.top_k, req.threshold, req.mode)
         return SearchResponse(query=req.query, results=[_source(i, h) for i, h in enumerate(hits, start=1)])
 
-    @app.post("/ask", response_model=AskResponse)
-    def ask(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
-        answer = pp.ask(req.question, req.top_k, req.threshold, req.mode, history=req.history)
+    def _answer_response(answer: Answer, threshold: float) -> AskResponse:
         cited = {c.index for c in answer.citations}
-        threshold = pp.settings.evidence_threshold
         sources = [
             _source(i, ctx, i in cited, answer.support[i - 1], threshold) for i, ctx in enumerate(answer.contexts, start=1)
         ]
@@ -147,6 +145,45 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
             latency_ms=answer.latency_ms,
             warnings=answer.warnings,
         )
+
+    @app.post("/ask", response_model=AskResponse)
+    def ask(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
+        answer = pp.ask(req.question, req.top_k, req.threshold, req.mode, history=req.history)
+        return _answer_response(answer, pp.settings.evidence_threshold)
+
+    @app.post(
+        "/ask/stream",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"application/x-ndjson": {}}, "description": "One JSON event per line."}},
+    )
+    def ask_stream(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
+        """Stream an answer as newline-delimited JSON events.
+
+        `sources` arrives first, with the retrieved passages and their support scores; `delta`
+        events carry the answer text as it is generated; `answer` carries the same body as `/ask`.
+        """
+        threshold = pp.settings.evidence_threshold
+
+        def events():
+            for event in pp.ask_stream(req.question, req.top_k, req.threshold, req.mode, history=req.history):
+                if event["type"] == "sources":
+                    payload = {
+                        "type": "sources",
+                        "search_query": event["search_query"],
+                        "confidence": event["confidence"],
+                        "passes_gate": event["passes_gate"],
+                        "sources": [
+                            _source(i, ctx, False, event["support"][i - 1], threshold).model_dump()
+                            for i, ctx in enumerate(event["contexts"], start=1)
+                        ],
+                    }
+                elif event["type"] == "delta":
+                    payload = event
+                else:
+                    payload = {"type": "answer", **_answer_response(event["answer"], threshold).model_dump()}
+                yield json.dumps(payload, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
 
     @app.get("/evaluation")
     def evaluation(pp: PolicyPilot = Depends(get_pipeline)):
