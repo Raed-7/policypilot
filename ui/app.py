@@ -29,6 +29,14 @@ st.markdown(
 .pp-hero p {color: #5b6472; margin-top: .25rem; font-size: 1.02rem;}
 .cite {display:inline-block; min-width:1.35em; padding:0 .35em; margin:0 .1em; border-radius:6px;
        background:#e8f1fc; color:#1b64be; font-size:.78em; font-weight:600; text-align:center; vertical-align: super; line-height:1.5;}
+.cite small {font-size:.82em; font-weight:500; margin-left:.3em; opacity:.85;}
+.cite.high {background:#e3f5e7; color:#0a6b1b;}
+.cite.medium {background:#fff3d6; color:#8a5a00;}
+.cite.low {background:#f1f3f6; color:#596170;}
+.conf {font-size:.74rem; font-weight:600; padding:.05rem .45rem; border-radius:999px; margin-left:.4rem;}
+.conf.high {background:#e3f5e7; color:#0a6b1b;}
+.conf.medium {background:#fff3d6; color:#8a5a00;}
+.conf.low {background:#f1f3f6; color:#596170;}
 .answer {font-size: 1.04rem; line-height: 1.65;}
 .badges {display:flex; gap:.4rem; flex-wrap:wrap; margin:.6rem 0 .2rem;}
 .badge {font-size:.76rem; padding:.15rem .55rem; border-radius:999px; background:#f1f3f6; color:#3c4350; border:1px solid #e3e6eb;}
@@ -52,9 +60,21 @@ st.markdown(
 )
 
 
-def render_answer_text(text: str) -> str:
+CONFIDENCE_TEXT = {"high": "High confidence", "medium": "Medium confidence", "low": "Low confidence"}
+
+
+def cite_chip(index: int, src: dict | None = None) -> str:
+    if not src or src.get("support") is None:
+        return f'<span class="cite">{index}</span>'
+    level = src.get("confidence") or "low"
+    tip = f"{CONFIDENCE_TEXT[level]}: the closest sentence in this passage has similarity {src['support']:.2f} to the question"
+    return f'<span class="cite {level}" title="{tip}">{index}<small>{src["support"]:.2f}</small></span>'
+
+
+def render_answer_text(text: str, sources: list[dict] | None = None) -> str:
+    by_index = {s["index"]: s for s in sources or []}
     escaped = html.escape(text)
-    return re.sub(r"\[(\d+)\]", r'<span class="cite">\1</span>', escaped)
+    return re.sub(r"\[(\d+)\]", lambda m: cite_chip(int(m.group(1)), by_index.get(int(m.group(1)))), escaped)
 
 
 def highlight(text: str, query: str) -> str:
@@ -90,9 +110,11 @@ def source_card(src: dict, query: str, answer: str = "") -> str:
     location = f" · {html.escape(src['location'])}" if src["location"] else ""
     width = max(0, min(100, int(src["score"] * 100)))
     cls = "src cited" if src.get("cited") else "src"
+    level = src.get("confidence")
+    conf = f'<span class="conf {level}">{CONFIDENCE_TEXT[level]}</span>' if level and src.get("cited") else ""
     return (
-        f'<div class="{cls}"><div class="src-head"><span><span class="cite">{src["index"]}</span> '
-        f"<b>{html.escape(src['title'])}</b>{location}</span><span class='muted'>{html.escape(src['source'])} · similarity {src['score']:.2f}</span></div>"
+        f'<div class="{cls}"><div class="src-head"><span>{cite_chip(src["index"], src)} '
+        f"<b>{html.escape(src['title'])}</b>{location}{conf}</span><span class='muted'>{html.escape(src['source'])} · similarity {src['score']:.2f}</span></div>"
         f'<div class="src-body">{evidence_excerpt(src["text"], answer, query)}</div><div class="bar"><span style="width:{width}%"></span></div></div>'
     )
 
@@ -101,7 +123,7 @@ def render_response(res: dict):
     if res.get("search_query") and res["search_query"] != res.get("question"):
         st.caption(f"Follow-up understood as: *{res['search_query']}*")
     if res["answerable"]:
-        st.markdown(f'<div class="answer">{render_answer_text(res["answer"])}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="answer">{render_answer_text(res["answer"], res["sources"])}</div>', unsafe_allow_html=True)
     else:
         st.markdown(
             '<div class="refusal"><b>Not covered by your documents.</b><br>'
