@@ -21,7 +21,7 @@ Staff lose time hunting through handbooks, expense rules and IT policies, and HR
 - **Insights for HR**: staff rate answers as helpful or not, and an insights view shows question volume, answer rate, the most-asked policies, unhelpful answers with comments, and the questions the documents could not answer, grouped across both languages. Stored in SQLite.
 - **Measured, not guessed**: a labelled set of 70 questions plus 36 in Arabic, a 96-configuration grid over embedding model, chunking strategy, chunk size, overlap, retrieval mode and re-ranker, and threshold calibration. The defaults come from these results.
 - **Works without an API key**: pluggable Groq, Gemini and Ollama backends, with a deterministic extractive answerer that is used when no key is configured or when the LLM call fails.
-- **Ready to run**: FastAPI service, Streamlit interface, Docker Compose with persistent volumes, 151 tests and a CI workflow.
+- **Ready to run**: FastAPI service, Streamlit interface, Docker Compose with persistent volumes, 154 tests and a CI workflow.
 
 ## Results
 
@@ -210,7 +210,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 
 ```
 $ make test
-151 passed in 15.59s
+154 passed in 14.32s
 ```
 
 - **Unit tests** cover text cleaning, PDF, Word, HTML, Markdown and text loading, chunking edge cases, BM25, rank fusion, re-ranking, retrieval, follow-up detection and rewriting, language detection, citation-preserving translation, the question log and insights, citation parsing, refusal detection, the extractive answerer, each LLM provider's request, response and streaming handling (with HTTP mocked) and the evaluation metrics.
