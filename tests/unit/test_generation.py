@@ -1,4 +1,13 @@
-from policypilot.generation import ExtractiveGenerator, LLMGenerator, extract_citations, is_refusal, strip_citations
+import pytest
+
+from policypilot.generation import (
+    ExtractiveGenerator,
+    LLMGenerator,
+    answer_segments,
+    extract_citations,
+    is_refusal,
+    strip_citations,
+)
 from policypilot.models import Chunk, RetrievedChunk
 from policypilot.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
 
@@ -80,3 +89,15 @@ def test_evidence_analysis_reports_best_similarity(embedder):
     weak = gen.analyse("company car policy", [_ctx("The mileage rate is 45p per mile.")])
     assert strong.best_similarity > weak.best_similarity
     assert gen.analyse("x", []).best_similarity == 0.0
+
+
+@pytest.mark.parametrize(
+    ("text", "segments"),
+    [
+        ("One. [1] Two. [2]", ["One. [1]", "Two. [2]"]),
+        ("One [1]. Two [1][2].", ["One [1].", "Two [1][2]."]),
+        ("No citations here. Second sentence.", ["No citations here.", "Second sentence."]),
+    ],
+)
+def test_answer_segments(text, segments):
+    assert answer_segments(text) == segments

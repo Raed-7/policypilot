@@ -34,7 +34,7 @@ def extract_citations(text: str, n_contexts: int) -> list[int]:
 
 def answer_segments(text: str) -> list[str]:
     """Split an answer into its cited sentences, keeping each citation with the sentence it supports."""
-    return [part for part in re.split(r"(?<=\])\s+", text.strip()) if part]
+    return [part for part in re.split(r"(?<=[\].!?])\s+(?!\[)", text.strip()) if part]
 
 
 def strip_citations(text: str) -> str:
@@ -56,8 +56,8 @@ class LLMGenerator:
         text = self.provider.complete(SYSTEM_PROMPT, build_user_prompt(question, contexts))
         return Generation(text, self.provider.name, self.provider.model)
 
-    def stream(self, question: str, contexts: list[RetrievedChunk]) -> Iterator[str]:
-        yield from stream_text(self.provider, SYSTEM_PROMPT, build_user_prompt(question, contexts))
+    def stream(self, question: str, contexts: list[RetrievedChunk], language: str = "English") -> Iterator[str]:
+        yield from stream_text(self.provider, SYSTEM_PROMPT, build_user_prompt(question, contexts, language))
 
 
 @dataclass

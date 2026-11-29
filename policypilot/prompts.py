@@ -22,5 +22,12 @@ def format_context(contexts: list[RetrievedChunk]) -> str:
     return "\n\n".join(blocks)
 
 
-def build_user_prompt(question: str, contexts: list[RetrievedChunk]) -> str:
-    return f"Policy excerpts:\n\n{format_context(contexts)}\n\nQuestion: {question}\n\nAnswer:"
+def build_user_prompt(question: str, contexts: list[RetrievedChunk], language: str = "English") -> str:
+    instruction = ""
+    if language != "English":
+        instruction = (
+            f"\n\nWrite the answer in {language}. Keep the [n] citations, figures, dates and names of policies and "
+            f"systems exactly as in the excerpts. If the excerpts do not contain the answer, still reply with the exact "
+            f"English refusal sentence."
+        )
+    return f"Policy excerpts:\n\n{format_context(contexts)}\n\nQuestion: {question}{instruction}\n\nAnswer:"
