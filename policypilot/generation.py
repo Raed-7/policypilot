@@ -62,6 +62,11 @@ class EvidenceAnalysis:
     def best_similarity(self) -> float:
         return float(self.semantic.max()) if len(self.semantic) else 0.0
 
+    def support(self, context_number: int) -> float:
+        """Best similarity between the question and any sentence of the given (1-based) context."""
+        values = [float(self.semantic[i]) for i, (ctx, _, _) in enumerate(self.candidates) if ctx == context_number]
+        return max(values, default=0.0)
+
 
 class ExtractiveGenerator:
     """Answers by selecting the retrieved sentences most similar to the question.

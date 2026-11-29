@@ -38,6 +38,15 @@ def test_answer_cites_correct_page(indexed_pipeline):
     assert set(answer.latency_ms) == {"retrieval", "generation", "total"}
 
 
+def test_citations_carry_support_and_confidence(indexed_pipeline):
+    answer = indexed_pipeline.ask("What is the mileage rate per mile for business miles?")
+    assert len(answer.support) == len(answer.contexts)
+    for citation in answer.citations:
+        assert citation.support == answer.support[citation.index - 1]
+        assert citation.confidence in {"high", "medium", "low"}
+    assert max(c.support for c in answer.citations) == pytest.approx(answer.confidence, abs=1e-4)
+
+
 def test_unrelated_question_is_refused(indexed_pipeline):
     answer = indexed_pipeline.ask("zebra quantum spaceship telescope", evidence_threshold=0.5)
     assert not answer.answerable

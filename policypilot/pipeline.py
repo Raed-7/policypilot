@@ -30,6 +30,16 @@ class Citation:
     heading: str
     score: float
     text: str
+    support: float
+    confidence: str
+
+
+def confidence_label(support: float, threshold: float) -> str:
+    if support >= threshold + 0.1:
+        return "high"
+    if support >= threshold:
+        return "medium"
+    return "low"
 
 
 @dataclass
@@ -45,6 +55,7 @@ class Answer:
     confidence: float
     latency_ms: dict[str, float] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    support: list[float] = field(default_factory=list)
 
 
 @dataclass
@@ -159,14 +170,28 @@ class PolicyPilot:
             result = self.extractive.generate(query, contexts, analysis)
             text, provider, model = result.text, result.provider, result.model
 
+        support_scores = [round(analysis.support(i), 4) if analysis else 0.0 for i in range(1, len(contexts) + 1)]
         answerable = bool(contexts) and not is_refusal(text)
         citations = []
         if answerable:
             for number in extract_citations(text, len(contexts)):
                 item = contexts[number - 1]
                 c = item.chunk
+                support = support_scores[number - 1]
                 citations.append(
-                    Citation(number, c.chunk_id, c.doc_id, c.source, c.title, c.page, c.heading, round(item.dense_score, 4), c.text)
+                    Citation(
+                        index=number,
+                        chunk_id=c.chunk_id,
+                        doc_id=c.doc_id,
+                        source=c.source,
+                        title=c.title,
+                        page=c.page,
+                        heading=c.heading,
+                        score=round(item.dense_score, 4),
+                        text=c.text,
+                        support=support,
+                        confidence=confidence_label(support, min_evidence),
+                    )
                 )
             if not citations:
                 warnings.append("The answer did not cite any source; verify it against the excerpts below.")
@@ -190,4 +215,5 @@ class PolicyPilot:
                 "total": round((finished - started) * 1000, 1),
             },
             warnings=warnings,
+            support=support_scores,
         )

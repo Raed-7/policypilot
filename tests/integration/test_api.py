@@ -34,6 +34,7 @@ def test_ask_returns_answer_with_citations(client):
     assert body["citations"][0]["source"] == "employee-handbook.pdf"
     assert body["citations"][0]["page"] == 3
     assert len(body["sources"]) >= len(body["citations"])
+    assert all(s["confidence"] in {"high", "medium", "low"} and 0 <= s["support"] <= 1 for s in body["sources"])
 
 
 def test_ask_uses_history_for_follow_ups(client):

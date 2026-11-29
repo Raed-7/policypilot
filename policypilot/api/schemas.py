@@ -30,6 +30,8 @@ class SourceOut(BaseModel):
     score: float
     text: str
     cited: bool = False
+    support: float | None = Field(None, description="Best similarity between the question and a sentence of this passage.")
+    confidence: Literal["high", "medium", "low"] | None = None
 
 
 class AskResponse(BaseModel):

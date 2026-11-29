@@ -20,12 +20,14 @@ from policypilot.api.schemas import (
 from policypilot.config import get_settings
 from policypilot.ingestion import SUPPORTED_EXTENSIONS, UnsupportedFileType
 from policypilot.models import RetrievedChunk
-from policypilot.pipeline import PolicyPilot
+from policypilot.pipeline import PolicyPilot, confidence_label
 
 logger = logging.getLogger("policypilot")
 
 
-def _source(index: int, item: RetrievedChunk, cited: bool = False) -> SourceOut:
+def _source(
+    index: int, item: RetrievedChunk, cited: bool = False, support: float | None = None, threshold: float | None = None
+) -> SourceOut:
     c = item.chunk
     return SourceOut(
         index=index,
@@ -39,6 +41,8 @@ def _source(index: int, item: RetrievedChunk, cited: bool = False) -> SourceOut:
         score=round(item.dense_score, 4),
         text=c.text,
         cited=cited,
+        support=support,
+        confidence=confidence_label(support, threshold) if support is not None and threshold is not None else None,
     )
 
 
@@ -126,7 +130,10 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
     def ask(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
         answer = pp.ask(req.question, req.top_k, req.threshold, req.mode, history=req.history)
         cited = {c.index for c in answer.citations}
-        sources = [_source(i, ctx, i in cited) for i, ctx in enumerate(answer.contexts, start=1)]
+        threshold = pp.settings.evidence_threshold
+        sources = [
+            _source(i, ctx, i in cited, answer.support[i - 1], threshold) for i, ctx in enumerate(answer.contexts, start=1)
+        ]
         return AskResponse(
             question=answer.question,
             search_query=answer.search_query,
