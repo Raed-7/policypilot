@@ -59,3 +59,9 @@ def test_log_persists_across_instances(tmp_path):
     path = tmp_path / "log.sqlite3"
     InteractionLog(path).record(make_answer("What is the mileage rate?"))
     assert InteractionLog(path).insights()["totals"]["questions"] == 1
+
+
+def test_section_falls_back_to_page():
+    log = InteractionLog()
+    log.record(make_answer("What is the mileage rate?", heading=""))
+    assert log.insights()["top_sections"] == [{"topic": "Expenses Policy", "section": "Page 2", "questions": 1}]

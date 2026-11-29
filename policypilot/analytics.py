@@ -74,7 +74,7 @@ class InteractionLog:
                     int(answer.answerable),
                     answer.confidence,
                     first.title if first else None,
-                    first.heading if first else None,
+                    (first.heading or (f"Page {first.page}" if first.page else None)) if first else None,
                     answer.provider,
                     answer.latency_ms.get("total", 0.0),
                 ),
