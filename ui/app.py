@@ -537,3 +537,42 @@ with tab_eval:
                 f"{len(fu['with_history']['rows'])} two-turn conversations, each second question asked on its own and then with the "
                 "first question as context."
             )
+
+        if ev.get("arabic"):
+            st.markdown("##### Questions in Arabic")
+            ar = ev["arabic"]
+            rows = [
+                ("English originals", ar["english"]),
+                ("Arabic, searched as written", ar["arabic_untranslated"]),
+                ("Arabic, translated to English", ar["arabic_single_translation"]),
+                (f"Arabic, best of {ar['candidates']} translations", ar["arabic_translation_candidates"]),
+            ]
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "setting": label,
+                            "recall@5": r["recall@5"],
+                            "answer_rate": r["answer_rate"],
+                            "refusals": r["correct_refusal_rate"],
+                            "fact_recall": r["fact_recall"],
+                            "latency": r["latency_ms_p50"],
+                        }
+                        for label, r in rows
+                    ]
+                ),
+                hide_index=True,
+                use_container_width=True,
+                column_config={
+                    "setting": st.column_config.TextColumn("Setting", width="medium"),
+                    "recall@5": st.column_config.NumberColumn("Recall@5", format="percent"),
+                    "answer_rate": st.column_config.NumberColumn("Answer rate", format="percent"),
+                    "refusals": st.column_config.NumberColumn("Correct refusals", format="percent"),
+                    "fact_recall": st.column_config.NumberColumn("Fact recall", format="percent"),
+                    "latency": st.column_config.NumberColumn("p50 latency (ms)", format="%.0f"),
+                },
+            )
+            st.caption(
+                f"{len(ar['english']['rows'])} Arabic questions about the English policies, each paired with the English question it "
+                "translates. Searching in Arabic directly finds almost nothing; translating the question first brings it close to English."
+            )
