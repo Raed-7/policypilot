@@ -14,7 +14,8 @@ flowchart LR
     end
 
     subgraph Query
-        Q0[Question + earlier turns] --> Q[Follow-up rewrite]
+        Q00[Question in English or Arabic] --> T1[Translate to English<br/>if Arabic]
+        T1 --> Q0[Question + earlier turns] --> Q[Follow-up rewrite]
         Q --> R1[Dense search]
         Q --> R2[BM25 search]
         F --> R1
@@ -29,7 +30,9 @@ flowchart LR
         P -. no key or error .-> EX[Extractive answerer]
         L --> CI[Citation parsing<br/>and validation]
         EX --> CI
-        CI --> OUT[Answer + page-level sources]
+        CI --> T2[Translate answer back<br/>sentence by sentence]
+        T2 --> OUT[Streamed answer +<br/>page-level sources with confidence]
+        OUT --> LOG[(SQLite question log<br/>+ feedback)]
     end
 ```
 
@@ -45,11 +48,13 @@ flowchart LR
 | `vectorstore.py` | Thin wrapper over a persistent ChromaDB collection using cosine distance: upsert, query, per-document deletion and listing. |
 | `lexical.py` | Okapi BM25 with light stemming, rebuilt from the vector store after each change. |
 | `retrieval.py` | Dense search, optionally fused with BM25 using reciprocal rank fusion, then optionally re-ranked by a cross-encoder. The similarity filter is always applied to the dense cosine score, which is comparable across queries; RRF and cross-encoder scores are not. |
+| `language.py` | Detects Arabic questions and translates with the OPUS-MT Marian models, offline. Answers are translated one cited sentence at a time so each `[n]` stays attached to the sentence it supports. |
+| `analytics.py` | SQLite log of questions, answers and helpful / not helpful feedback, summarised into the HR insights view: answer rate, most-asked policies and sections, unhelpful answers and the questions the documents could not answer. |
 | `conversation.py` | Detects follow-up questions ("what about part-time staff?") and turns them into standalone search queries, using the LLM when one is configured and the previous question otherwise. |
 | `generation.py` | Prompted LLM generation and an extractive answerer that quotes the best-matching retrieved sentences. Also parses and validates `[n]` citations and detects refusals. |
-| `pipeline.py` | Orchestrates ingestion and question answering, applies the evidence gate, falls back to the extractive answerer when an LLM call fails, and records per-stage latency. |
-| `api/` | FastAPI service: `/ask` (with optional conversation history), `/search`, `/documents` (upload, list, delete), `/health`, `/evaluation`. |
-| `ui/` | Streamlit client of the API: chat with inline citations, a retrieval explorer and an evaluation dashboard. |
+| `pipeline.py` | Orchestrates ingestion and question answering as a stream of events (sources, text deltas, final answer), applies the evidence gate, scores each cited passage, falls back to the extractive answerer when an LLM call fails, and records per-stage latency. |
+| `api/` | FastAPI service: `/ask` and `/ask/stream` (with optional conversation history), `/feedback`, `/insights`, `/search`, `/documents` (upload, list, delete), `/health`, `/evaluation`. |
+| `ui/` | Streamlit client of the API: streaming chat with inline citations and confidence, feedback buttons, a retrieval explorer, an HR insights view and an evaluation dashboard. |
 | `evaluation/` | Labelled question set, metrics, configuration grid search and threshold calibration. |
 
 ## Design decisions
@@ -64,19 +69,28 @@ flowchart LR
 
 **Follow-ups without a chat model.** Follow-up detection is a cheap heuristic (short questions that open with "and", "what about" and similar, or lean on words like "it" and "that"). When an LLM is configured it rewrites the question into a standalone one; otherwise the previous question is prepended to the search query, which is enough for retrieval and the evidence gate to find the right passage.
 
+**Streaming over plain JSON lines.** `/ask/stream` returns newline-delimited JSON: a `sources` event as soon as retrieval and the evidence gate finish, `delta` events with the answer text, then an `answer` event with exactly the body `/ask` returns. The client can show the passages and start rendering before generation ends, and needs no SSE library. LLM providers stream tokens; the extractive answerer and the Arabic translator stream one sentence at a time.
+
+**A confidence score per citation.** Each cited passage carries its support score: the similarity between the question and the best-matching sentence in that passage, the same signal the evidence gate uses. It is labelled high (at least 0.10 above the gate threshold), medium (above the threshold) or low, so a reader can see at a glance which parts of an answer rest on strong evidence.
+
+**Arabic by translation, not a multilingual index.** Arabic questions are translated to English, answered by the unchanged English pipeline, and the answer is translated back one cited sentence at a time. This keeps the English index, evidence gate and citations exactly as evaluated, and the English original stays available to check the translation. Searching the English index with the Arabic text directly found the right passage in the top five only about a third of the time. Translating the top three beam-search candidates and keeping the one with the strongest evidence was also tested; it was slower and no more accurate, so a single translation is the default.
+
+**Questions as product feedback.** Every question is logged with its outcome, so the people who own the policies can see what staff actually ask. Refused questions are grouped by their English search query, so the same gap asked in English and Arabic is counted once. Logging can be turned off with `LOG_QUESTIONS=false`.
+
 **Works without an API key.** The provider interface has three hosted or local LLM backends and an extractive fallback, selected by configuration. The fallback keeps the demo, the tests and the evaluation fully reproducible offline, and is also used automatically if the configured LLM errors or times out.
 
 **Configuration chosen by measurement.** Embedding model, chunking strategy, chunk size, overlap, retrieval mode and re-ranker were picked from a 96-configuration grid evaluated on the labelled question set (see `evaluation/results/report.md`), not by convention.
 
 ## Data flow for a question
 
-1. If the question is a follow-up, it is rewritten into a standalone query using the earlier questions in the conversation.
+1. If the question is in Arabic, it (and any earlier questions in the conversation) is translated to English. If it is a follow-up, it is rewritten into a standalone query using the earlier questions in the conversation.
 2. The query is embedded and the top 20 candidates are fetched from ChromaDB; BM25 returns its own top 20.
 3. Candidates are fused with RRF, dense scores are computed for BM25-only hits and chunks below the similarity floor are dropped. If a re-ranker is configured, the top 20 are re-scored by the cross-encoder. The top *k* are kept.
 4. The evidence gate scores every sentence of the kept chunks against the question.
-5. If the gate passes, the excerpts are formatted with their document, page and heading and sent to the LLM (or the extractive answerer).
-6. Citations are parsed and mapped back to chunks; the response includes the answer, cited sources, all retrieved passages, the evidence score and stage latencies.
+5. If the gate passes, the excerpts are formatted with their document, page and heading and sent to the LLM (or the extractive answerer). For Arabic questions the LLM is asked to answer in Arabic; the extractive answer is translated sentence by sentence.
+6. Citations are parsed and mapped back to chunks; the response includes the answer, cited sources with support scores, all retrieved passages, the evidence score and stage latencies.
+7. The question and outcome are written to the SQLite log, and the response carries an `interaction_id` for feedback.
 
 ## Storage
 
-ChromaDB persists to `CHROMA_DIR` (a named Docker volume in Compose). Chunk metadata stores the document id, file name, title, page, heading and position, which is enough to rebuild the BM25 index and document list on start-up without a separate database.
+ChromaDB persists to `CHROMA_DIR` and the question log to `ANALYTICS_DB`, each on its own named Docker volume in Compose. Chunk metadata stores the document id, file name, title, page, heading and position, which is enough to rebuild the BM25 index and document list on start-up without a separate database.
