@@ -10,6 +10,15 @@ from policypilot.conversation import contextualise
 from policypilot.embeddings import Embedder, SentenceTransformerEmbedder
 from policypilot.generation import ExtractiveGenerator, LLMGenerator, answer_segments, extract_citations, is_refusal
 from policypilot.ingestion import load_directory
+from policypilot.language import (
+    LANGUAGE_NAMES,
+    REFUSALS,
+    MarianTranslator,
+    Translator,
+    detect_language,
+    translate_answer,
+    translation_candidates,
+)
 from policypilot.ingestion.loaders import load_bytes
 from policypilot.llm import LLMError, LLMProvider, build_provider
 from policypilot.models import Document, RetrievedChunk
@@ -57,6 +66,8 @@ class Answer:
     latency_ms: dict[str, float] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     support: list[float] = field(default_factory=list)
+    language: str = "en"
+    answer_original: str | None = None
 
 
 @dataclass
@@ -76,6 +87,7 @@ class PolicyPilot:
         store: VectorStore | None = None,
         llm: LLMProvider | None | str = "from_settings",
         reranker: Reranker | None | str = "from_settings",
+        translator: Translator | None | str = "from_settings",
     ):
         self.settings = settings or get_settings()
         self.embedder = embedder or SentenceTransformerEmbedder(
@@ -88,6 +100,24 @@ class PolicyPilot:
         provider = build_provider(self.settings) if llm == "from_settings" else llm
         self.llm_generator = LLMGenerator(provider) if provider else None
         self.extractive = ExtractiveGenerator(self.embedder)
+        if translator == "from_settings":
+            translator = MarianTranslator() if self.settings.translation else None
+        self.translator = translator
+        self._translated: dict[str, str] = {}
+
+    def _to_english(self, text: str) -> str:
+        language = detect_language(text)
+        if language == "en" or not self.translator:
+            return text
+        if text not in self._translated:
+            self._translated[text] = self.translator.translate([text], language, "en")[0]
+        return self._translated[text]
+
+    def _output_segments(self, english: str, language: str) -> Iterator[str]:
+        if language == "en" or not self.translator:
+            yield from answer_segments(english)
+        else:
+            yield from translate_answer(english, self.translator, language)
 
     @property
     def provider_name(self) -> str:
@@ -165,19 +195,34 @@ class PolicyPilot:
         complete :class:`Answer`.
         """
         started = time.perf_counter()
-        rewriter = self.llm_generator.provider if self.llm_generator else None
-        query = contextualise(question, history, rewriter)
-        contexts = self.search(query, top_k, threshold, mode)
         warnings: list[str] = []
-
-        analysis = self.extractive.analyse(query, contexts) if contexts else None
-        evidence = analysis.best_similarity if analysis else 0.0
+        language = detect_language(question)
         min_evidence = self.settings.evidence_threshold if evidence_threshold is None else evidence_threshold
+        rewriter = self.llm_generator.provider if self.llm_generator else None
+        candidates, earlier = [question], list(history or [])
+        if language != "en":
+            if self.translator:
+                n = self.settings.translation_candidates
+                candidates = translation_candidates(self.translator, question, language, "en", n)
+                earlier = [self._to_english(h) for h in earlier]
+            else:
+                warnings.append("Translation is turned off, so the question was searched as written.")
+
+        best = None
+        for candidate in candidates:
+            query = contextualise(candidate, earlier, rewriter)
+            contexts = self.search(query, top_k, threshold, mode)
+            analysis = self.extractive.analyse(query, contexts) if contexts else None
+            evidence = analysis.best_similarity if analysis else 0.0
+            if best is None or evidence > best[3]:
+                best = (query, contexts, analysis, evidence)
+        query, contexts, analysis, evidence = best
         support_scores = [round(analysis.support(i), 4) if analysis else 0.0 for i in range(1, len(contexts) + 1)]
         passes_gate = bool(contexts) and evidence >= min_evidence
         retrieved_at = time.perf_counter()
         yield {
             "type": "sources",
+            "language": language,
             "search_query": query,
             "contexts": contexts,
             "support": support_scores,
@@ -185,14 +230,16 @@ class PolicyPilot:
             "passes_gate": passes_gate,
         }
 
+        translate_output = language != "en" and self.translator is not None
         provider, model = self.provider_name, self.model_name
+        original: str | None = None
         if not passes_gate:
             text = REFUSAL
-            yield {"type": "delta", "text": text}
+            yield {"type": "delta", "text": REFUSALS.get(language, REFUSAL)}
         elif self.llm_generator:
             pieces: list[str] = []
             try:
-                for piece in self.llm_generator.stream(query, contexts):
+                for piece in self.llm_generator.stream(query, contexts, LANGUAGE_NAMES.get(language, "English")):
                     pieces.append(piece)
                     yield {"type": "delta", "text": piece}
                 text = "".join(pieces).strip()
@@ -204,15 +251,23 @@ class PolicyPilot:
                 else:
                     warnings.append(f"{self.llm_generator.provider.name} unavailable ({exc}); showing extractive answer.")
                     result = self.extractive.generate(query, contexts, analysis)
-                    text, provider, model = result.text, result.provider, result.model
-                    for segment in answer_segments(text):
+                    provider, model = result.provider, result.model
+                    original, text = result.text, ""
+                    for segment in self._output_segments(result.text, language if translate_output else "en"):
+                        text += segment + " "
                         yield {"type": "delta", "text": segment + " "}
+                    text = text.strip()
         else:
-            text = self.extractive.generate(query, contexts, analysis).text
-            for segment in answer_segments(text):
+            english = self.extractive.generate(query, contexts, analysis).text
+            if translate_output and not is_refusal(english):
+                original = english
+            text = ""
+            for segment in self._output_segments(english, language if original else "en"):
+                text += segment + " "
                 yield {"type": "delta", "text": segment + " "}
+            text = text.strip()
 
-        answerable = bool(contexts) and not is_refusal(text)
+        answerable = bool(contexts) and not is_refusal(text) and not is_refusal(original or "")
         citations = []
         if answerable:
             for number in extract_citations(text, len(contexts)):
@@ -237,7 +292,7 @@ class PolicyPilot:
             if not citations:
                 warnings.append("The answer did not cite any source; verify it against the excerpts below.")
         else:
-            text = REFUSAL
+            text, original = REFUSALS.get(language, REFUSAL), None
 
         finished = time.perf_counter()
         yield {
@@ -259,5 +314,7 @@ class PolicyPilot:
                 },
                 warnings=warnings,
                 support=support_scores,
+                language=language,
+                answer_original=original,
             ),
         }

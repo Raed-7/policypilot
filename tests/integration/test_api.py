@@ -112,3 +112,10 @@ def test_evaluation_endpoint_without_results(client):
 
 def test_formats(client):
     assert ".pdf" in client.get("/formats").json()["extensions"]
+
+
+def test_ask_reports_question_language(client):
+    body = client.post("/ask", json={"question": "كم يوم إجازة سنوية أحصل عليها؟"}).json()
+    assert body["language"] == "ar"
+    assert any("Translation is turned off" in w for w in body["warnings"])
+    assert client.post("/ask", json={"question": "How much is the home office allowance?"}).json()["language"] == "en"

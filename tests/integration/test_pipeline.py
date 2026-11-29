@@ -1,6 +1,7 @@
 import pytest
 
 from policypilot.llm import LLMError
+from policypilot.language import REFUSALS
 from policypilot.pipeline import PolicyPilot
 from policypilot.prompts import REFUSAL
 from tests.conftest import SAMPLE_DOCS
@@ -160,3 +161,55 @@ def test_stream_failure_before_first_token_falls_back(llm_pipeline):
     answer = pp.ask("What is the mileage rate per mile?")
     assert answer.provider == "extractive"
     assert answer.answerable
+
+
+class DictTranslator:
+    def __init__(self, to_english):
+        self.to_english = to_english
+
+    def translate(self, texts, source, target):
+        if target == "en":
+            return [self.to_english[t] for t in texts]
+        return [f"AR({t})" for t in texts]
+
+
+def arabic_pipeline(settings, embedder, store, translator):
+    pp = PolicyPilot(settings, embedder=embedder, store=store, llm=None, translator=translator)
+    pp.ingest_directory(SAMPLE_DOCS)
+    return pp
+
+
+def test_arabic_question_gets_translated_cited_answer(settings, embedder, store):
+    question = "كم يوم إجازة سنوية يحصل عليها الموظف بدوام كامل؟"
+    translator = DictTranslator({question: "How many days of annual leave do full-time employees get?"})
+    answer = arabic_pipeline(settings, embedder, store, translator).ask(question)
+    assert answer.language == "ar"
+    assert answer.search_query == "How many days of annual leave do full-time employees get?"
+    assert answer.answerable
+    assert "25 days" in answer.answer_original
+    assert answer.answer.startswith("AR(")
+    assert answer.citations and f"[{answer.citations[0].index}]" in answer.answer
+
+
+def test_arabic_question_without_evidence_is_refused_in_arabic(settings, embedder, store):
+    question = "هل يمكنني إحضار كلبي إلى المكتب؟"
+    translator = DictTranslator({question: "zebra quantum spaceship telescope"})
+    answer = arabic_pipeline(settings, embedder, store, translator).ask(question, evidence_threshold=0.5)
+    assert not answer.answerable
+    assert answer.answer == REFUSALS["ar"]
+    assert answer.answer_original is None
+
+
+def test_arabic_follow_up_uses_translated_history(settings, embedder, store):
+    first, follow_up = "ما هو بدل الأميال لاستخدام سيارتي؟", "وماذا بعد 10000 ميل؟"
+    translator = DictTranslator(
+        {first: "What is the mileage rate for using my own car?", follow_up: "And after 10,000 miles?"}
+    )
+    answer = arabic_pipeline(settings, embedder, store, translator).ask(follow_up, history=[first])
+    assert answer.search_query == "What is the mileage rate for using my own car? And after 10,000 miles?"
+
+
+def test_arabic_without_translator_warns(settings, embedder, store):
+    answer = arabic_pipeline(settings, embedder, store, None).ask("كم يوم إجازة سنوية أحصل عليها؟")
+    assert answer.language == "ar"
+    assert any("Translation is turned off" in w for w in answer.warnings)

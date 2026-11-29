@@ -36,8 +36,10 @@ class SourceOut(BaseModel):
 
 class AskResponse(BaseModel):
     question: str
-    search_query: str
+    language: Literal["en", "ar"] = "en"
+    search_query: str = Field(..., description="The English query used for search, after translation and follow-up handling.")
     answer: str
+    answer_original: str | None = Field(None, description="The English answer, when the answer was translated.")
     answerable: bool
     confidence: float
     citations: list[SourceOut]

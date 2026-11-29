@@ -23,6 +23,7 @@ def settings(tmp_path) -> Settings:
         score_threshold=0.05,
         evidence_threshold=0.2,
         seed_sample_docs=False,
+        translation=False,
     )
 
 

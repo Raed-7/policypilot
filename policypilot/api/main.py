@@ -134,8 +134,10 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
         ]
         return AskResponse(
             question=answer.question,
+            language=answer.language,
             search_query=answer.search_query,
             answer=answer.answer,
+            answer_original=answer.answer_original,
             answerable=answer.answerable,
             confidence=answer.confidence,
             citations=[s for s in sources if s.cited],
@@ -169,6 +171,7 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
                 if event["type"] == "sources":
                     payload = {
                         "type": "sources",
+                        "language": event["language"],
                         "search_query": event["search_query"],
                         "confidence": event["confidence"],
                         "passes_gate": event["passes_gate"],

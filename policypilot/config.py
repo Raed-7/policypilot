@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     retrieval_mode: Literal["dense", "hybrid"] = "hybrid"
     reranker_model: str = ""
     rerank_depth: int = 20
+    translation: bool = True
+    translation_candidates: int = 1
 
     chroma_dir: Path = ROOT_DIR / "data" / "chroma"
     collection_name: str = "policies"
