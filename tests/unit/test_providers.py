@@ -3,6 +3,7 @@ import pytest
 
 from policypilot.config import Settings
 from policypilot.llm import LLMError, build_provider
+from policypilot.llm.base import stream_text
 from policypilot.llm.providers import GeminiProvider, GroqProvider, OllamaProvider
 
 
@@ -86,3 +87,85 @@ def test_missing_key_raises():
 def test_provider_selection(overrides, expected):
     provider = build_provider(Settings(_env_file=None, **overrides))
     assert (provider.name if provider else None) == expected
+
+
+class FakeStream:
+    def __init__(self, status: int, lines: list[str]):
+        self.status_code = status
+        self._lines = lines
+        self.text = "\n".join(lines)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.text.encode()
+
+    def iter_lines(self):
+        yield from self._lines
+
+
+@pytest.fixture
+def capture_stream(monkeypatch):
+    calls = {}
+
+    def install(status: int, lines: list[str]):
+        def fake_stream(method, url, json, headers, timeout):
+            calls.update(method=method, url=url, json=json, headers=headers)
+            return FakeStream(status, lines)
+
+        monkeypatch.setattr(httpx, "stream", fake_stream)
+        return calls
+
+    return install
+
+
+def test_groq_streams_server_sent_events(capture_stream):
+    calls = capture_stream(
+        200,
+        [
+            'data: {"choices": [{"delta": {"role": "assistant"}}]}',
+            'data: {"choices": [{"delta": {"content": "45p per "}}]}',
+            "",
+            'data: {"choices": [{"delta": {"content": "mile [1]"}}]}',
+            "data: [DONE]",
+        ],
+    )
+    assert list(GroqProvider("key", "llama").stream("s", "p")) == ["45p per ", "mile [1]"]
+    assert calls["json"]["stream"] is True
+
+
+def test_gemini_streams_server_sent_events(capture_stream):
+    calls = capture_stream(
+        200,
+        [
+            'data: {"candidates": [{"content": {"parts": [{"text": "Hello "}]}}]}',
+            'data: {"candidates": [{"content": {"parts": [{"text": "[1]"}]}}]}',
+        ],
+    )
+    assert "".join(GeminiProvider("key", "gemini-x").stream("s", "p")) == "Hello [1]"
+    assert calls["url"].endswith("/models/gemini-x:streamGenerateContent?alt=sse")
+
+
+def test_ollama_streams_json_lines(capture_stream):
+    capture_stream(200, ['{"message": {"content": "Hi"}, "done": false}', '{"message": {"content": " there"}, "done": true}'])
+    assert list(OllamaProvider("http://ollama:11434", "llama3.2").stream("s", "p")) == ["Hi", " there"]
+
+
+def test_stream_http_error_raises_llm_error(capture_stream):
+    capture_stream(503, ["overloaded"])
+    with pytest.raises(LLMError, match="503"):
+        list(GroqProvider("key", "m").stream("s", "p"))
+
+
+def test_stream_text_falls_back_to_complete():
+    class Plain:
+        name, model = "plain", "p"
+
+        def complete(self, system, prompt):
+            return "whole answer"
+
+    assert list(stream_text(Plain(), "s", "p")) == ["whole answer"]
