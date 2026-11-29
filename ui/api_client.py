@@ -68,3 +68,14 @@ def evaluation() -> dict | None:
         return _request("GET", "/evaluation")
     except APIError:
         return None
+
+
+def feedback(interaction_id: str, helpful: bool, comment: str = "") -> dict:
+    return _request("POST", "/feedback", json={"interaction_id": interaction_id, "helpful": helpful, "comment": comment})
+
+
+def insights(days: int = 30) -> dict | None:
+    try:
+        return _request("GET", "/insights", params={"days": days})
+    except APIError:
+        return None
