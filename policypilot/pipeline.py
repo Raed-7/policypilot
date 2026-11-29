@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from policypilot.chunking import chunk_document
 from policypilot.config import Settings, get_settings
 from policypilot.conversation import contextualise
 from policypilot.embeddings import Embedder, SentenceTransformerEmbedder
-from policypilot.generation import ExtractiveGenerator, LLMGenerator, extract_citations, is_refusal
+from policypilot.generation import ExtractiveGenerator, LLMGenerator, answer_segments, extract_citations, is_refusal
 from policypilot.ingestion import load_directory
 from policypilot.ingestion.loaders import load_bytes
 from policypilot.llm import LLMError, LLMProvider, build_provider
@@ -145,32 +146,72 @@ class PolicyPilot:
         evidence_threshold: float | None = None,
         history: list[str] | None = None,
     ) -> Answer:
+        *_, final = self.ask_stream(question, top_k, threshold, mode, evidence_threshold, history)
+        return final["answer"]
+
+    def ask_stream(
+        self,
+        question: str,
+        top_k: int | None = None,
+        threshold: float | None = None,
+        mode: Mode | None = None,
+        evidence_threshold: float | None = None,
+        history: list[str] | None = None,
+    ) -> Iterator[dict]:
+        """Answer a question as a sequence of events.
+
+        Yields a ``sources`` event once retrieval and the evidence gate are done, ``delta``
+        events carrying pieces of the answer text, and a final ``answer`` event with the
+        complete :class:`Answer`.
+        """
         started = time.perf_counter()
         rewriter = self.llm_generator.provider if self.llm_generator else None
         query = contextualise(question, history, rewriter)
         contexts = self.search(query, top_k, threshold, mode)
-        retrieved_at = time.perf_counter()
         warnings: list[str] = []
 
         analysis = self.extractive.analyse(query, contexts) if contexts else None
         evidence = analysis.best_similarity if analysis else 0.0
         min_evidence = self.settings.evidence_threshold if evidence_threshold is None else evidence_threshold
-
-        if not contexts or evidence < min_evidence:
-            text, provider, model = REFUSAL, self.provider_name, self.model_name
-        elif self.llm_generator:
-            try:
-                result = self.llm_generator.generate(query, contexts)
-            except LLMError as exc:
-                logger.warning("LLM generation failed, using extractive answer: %s", exc)
-                warnings.append(f"{self.llm_generator.provider.name} unavailable ({exc}); showing extractive answer.")
-                result = self.extractive.generate(query, contexts, analysis)
-            text, provider, model = result.text, result.provider, result.model
-        else:
-            result = self.extractive.generate(query, contexts, analysis)
-            text, provider, model = result.text, result.provider, result.model
-
         support_scores = [round(analysis.support(i), 4) if analysis else 0.0 for i in range(1, len(contexts) + 1)]
+        passes_gate = bool(contexts) and evidence >= min_evidence
+        retrieved_at = time.perf_counter()
+        yield {
+            "type": "sources",
+            "search_query": query,
+            "contexts": contexts,
+            "support": support_scores,
+            "confidence": round(evidence, 4),
+            "passes_gate": passes_gate,
+        }
+
+        provider, model = self.provider_name, self.model_name
+        if not passes_gate:
+            text = REFUSAL
+            yield {"type": "delta", "text": text}
+        elif self.llm_generator:
+            pieces: list[str] = []
+            try:
+                for piece in self.llm_generator.stream(query, contexts):
+                    pieces.append(piece)
+                    yield {"type": "delta", "text": piece}
+                text = "".join(pieces).strip()
+            except LLMError as exc:
+                logger.warning("LLM generation failed: %s", exc)
+                if pieces:
+                    text = "".join(pieces).strip()
+                    warnings.append(f"{self.llm_generator.provider.name} stopped early ({exc}); the answer may be incomplete.")
+                else:
+                    warnings.append(f"{self.llm_generator.provider.name} unavailable ({exc}); showing extractive answer.")
+                    result = self.extractive.generate(query, contexts, analysis)
+                    text, provider, model = result.text, result.provider, result.model
+                    for segment in answer_segments(text):
+                        yield {"type": "delta", "text": segment + " "}
+        else:
+            text = self.extractive.generate(query, contexts, analysis).text
+            for segment in answer_segments(text):
+                yield {"type": "delta", "text": segment + " "}
+
         answerable = bool(contexts) and not is_refusal(text)
         citations = []
         if answerable:
@@ -199,21 +240,24 @@ class PolicyPilot:
             text = REFUSAL
 
         finished = time.perf_counter()
-        return Answer(
-            question=question,
-            search_query=query,
-            answer=text,
-            answerable=answerable,
-            citations=citations,
-            contexts=contexts,
-            provider=provider,
-            model=model,
-            confidence=round(evidence, 4),
-            latency_ms={
-                "retrieval": round((retrieved_at - started) * 1000, 1),
-                "generation": round((finished - retrieved_at) * 1000, 1),
-                "total": round((finished - started) * 1000, 1),
-            },
-            warnings=warnings,
-            support=support_scores,
-        )
+        yield {
+            "type": "answer",
+            "answer": Answer(
+                question=question,
+                search_query=query,
+                answer=text,
+                answerable=answerable,
+                citations=citations,
+                contexts=contexts,
+                provider=provider,
+                model=model,
+                confidence=round(evidence, 4),
+                latency_ms={
+                    "retrieval": round((retrieved_at - started) * 1000, 1),
+                    "generation": round((finished - retrieved_at) * 1000, 1),
+                    "total": round((finished - started) * 1000, 1),
+                },
+                warnings=warnings,
+                support=support_scores,
+            ),
+        }

@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -6,7 +7,7 @@ import numpy as np
 from policypilot.chunking import split_sentences
 from policypilot.embeddings import Embedder
 from policypilot.lexical import tokenize
-from policypilot.llm.base import LLMProvider
+from policypilot.llm.base import LLMProvider, stream_text
 from policypilot.models import RetrievedChunk
 from policypilot.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
 
@@ -31,6 +32,11 @@ def extract_citations(text: str, n_contexts: int) -> list[int]:
     return seen
 
 
+def answer_segments(text: str) -> list[str]:
+    """Split an answer into its cited sentences, keeping each citation with the sentence it supports."""
+    return [part for part in re.split(r"(?<=\])\s+", text.strip()) if part]
+
+
 def strip_citations(text: str) -> str:
     return re.sub(r"\s+([.,;:])", r"\1", _CITATION.sub("", text)).strip()
 
@@ -49,6 +55,9 @@ class LLMGenerator:
             return Generation(REFUSAL, self.provider.name, self.provider.model)
         text = self.provider.complete(SYSTEM_PROMPT, build_user_prompt(question, contexts))
         return Generation(text, self.provider.name, self.provider.model)
+
+    def stream(self, question: str, contexts: list[RetrievedChunk]) -> Iterator[str]:
+        yield from stream_text(self.provider, SYSTEM_PROMPT, build_user_prompt(question, contexts))
 
 
 @dataclass
