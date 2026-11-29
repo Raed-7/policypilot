@@ -13,10 +13,10 @@ st.set_page_config(page_title="PolicyPilot", page_icon="🧭", layout="wide")
 BLUE, ORANGE = "#257de0", "#f47230"
 SUGGESTIONS = [
     "How many days of annual leave do I get?",
-    "What's the hotel limit for a London trip?",
+    "What's the maximum hotel rate in London?",
     "Can I work from abroad for a few weeks?",
     "Who needs to approve a £1,200 expense claim?",
-    "What should I do if my laptop is stolen?",
+    "My laptop was stolen, how quickly must I report it?",
     "كم يوم إجازة سنوية يحصل عليها الموظف بدوام كامل؟",
 ]
 STOPWORDS = set("a an and are as at be by can do does for from has have how i if in is it me my of on or should the to was what when where which who why will with you your".split())
@@ -167,6 +167,37 @@ def render_response(res: dict):
         with st.expander(f"{label} ({len(sources)})", expanded=res["answerable"]):
             answer = (res.get("answer_original") or res["answer"]) if res["answerable"] else ""
             st.markdown("".join(source_card(s, res["search_query"], answer) for s in sources), unsafe_allow_html=True)
+    if res.get("interaction_id"):
+        feedback_controls(res["interaction_id"])
+
+
+def feedback_controls(interaction_id: str):
+    sent = st.session_state.setdefault("feedback_sent", {})
+    cols = st.columns([1, 6])
+    with cols[0]:
+        rating = st.feedback("thumbs", key=f"fb-{interaction_id}")
+    if rating is None:
+        cols[1].caption("Was this answer helpful?")
+        return
+    helpful = rating == 1
+    if sent.get(interaction_id, {}).get("helpful") != helpful:
+        try:
+            api.feedback(interaction_id, helpful)
+            sent[interaction_id] = {"helpful": helpful, "comment": ""}
+        except api.APIError as exc:
+            cols[1].caption(f"Feedback not saved: {exc}")
+            return
+    if helpful:
+        cols[1].caption("Thanks for the feedback.")
+    elif sent[interaction_id]["comment"]:
+        cols[1].caption("Thanks. The People Team will see this in Insights.")
+    else:
+        with cols[1].form(f"fb-form-{interaction_id}", border=False):
+            comment = st.text_input("What was wrong?", placeholder="Optional: what was wrong or missing?", label_visibility="collapsed")
+            if st.form_submit_button("Send") and comment.strip():
+                api.feedback(interaction_id, False, comment)
+                sent[interaction_id]["comment"] = comment
+                st.rerun()
 
 
 def conversation_markdown(messages: list[dict]) -> str:
@@ -243,7 +274,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_ask, tab_search, tab_eval = st.tabs(["💬 Ask", "🔎 Explore retrieval", "📊 Evaluation"])
+tab_ask, tab_search, tab_insights, tab_eval = st.tabs(["💬 Ask", "🔎 Explore retrieval", "📈 HR insights", "📊 Evaluation"])
 
 with tab_ask:
     st.session_state.setdefault("messages", [])
@@ -314,6 +345,100 @@ with tab_search:
                 column_config={"Similarity": st.column_config.ProgressColumn("Similarity", min_value=0.0, max_value=1.0, format="%.3f")},
             )
             st.markdown("".join(source_card(r, query) for r in results[:5]), unsafe_allow_html=True)
+
+with tab_insights:
+    head = st.columns([3, 1])
+    head[0].caption("What employees are asking, how well it is answered, and which questions the policies don't cover yet.")
+    days = head[1].selectbox("Period", [7, 30, 90], index=1, format_func=lambda d: f"Last {d} days", label_visibility="collapsed")
+    data = api.insights(days)
+    if data is None:
+        st.info("Question logging is turned off for this deployment (LOG_QUESTIONS=false).")
+    elif not data["totals"]["questions"]:
+        st.info("No questions yet. Ask something in the Ask tab and it will show up here.")
+    else:
+        t = data["totals"]
+        m = st.columns(5)
+        m[0].metric("Questions asked", t["questions"])
+        m[1].metric("Answered", f"{t['answer_rate']:.0%}", help="Share of questions answered from the policies.")
+        m[2].metric("Not covered", t["unanswered"], help="Questions the documents had no evidence for.")
+        m[3].metric("Rated helpful", "–" if t["helpful_rate"] is None else f"{t['helpful_rate']:.0%}", help=f"{t['rated']} answers rated.")
+        m[4].metric("Asked in Arabic", t["arabic_questions"])
+
+        daily = pd.DataFrame(data["daily"])
+        daily["Answered"] = daily["questions"] - daily["unanswered"]
+        daily["date"] = pd.to_datetime(daily["date"]).dt.strftime("%a %d %b")
+        daily = daily.rename(columns={"unanswered": "Not covered"}).melt(
+            id_vars="date", value_vars=["Answered", "Not covered"], var_name="outcome", value_name="count"
+        )
+        st.altair_chart(
+            alt.Chart(daily)
+            .mark_bar()
+            .encode(
+                x=alt.X("date:O", title=None, sort=None, axis=alt.Axis(labelAngle=-45, labelOverlap=True)),
+                y=alt.Y("count:Q", title="Questions"),
+                color=alt.Color("outcome:N", scale=alt.Scale(domain=["Answered", "Not covered"], range=[BLUE, ORANGE]),
+                                legend=alt.Legend(orient="top", title=None)),
+                tooltip=["date:O", "outcome:N", "count:Q"],
+            )
+            .properties(height=200),
+            use_container_width=True,
+        )
+
+        st.markdown("##### Policy gaps")
+        st.caption("Questions people asked that the documents could not answer, most frequent first. Each is a candidate for a policy update or FAQ.")
+        if data["unanswered"]:
+            gaps = pd.DataFrame(data["unanswered"])
+            gaps["languages"] = gaps["languages"].map(lambda ls: ", ".join({"en": "English", "ar": "Arabic"}.get(x, x) for x in ls))
+            gaps["last_asked"] = pd.to_datetime(gaps["last_asked"]).dt.strftime("%d %b %H:%M")
+            st.dataframe(
+                gaps[["question", "count", "languages", "last_asked"]],
+                hide_index=True,
+                use_container_width=True,
+                column_config={
+                    "question": st.column_config.TextColumn("Question (latest wording)", width="large"),
+                    "count": st.column_config.NumberColumn("Times asked"),
+                    "languages": "Asked in",
+                    "last_asked": "Last asked",
+                },
+            )
+            st.download_button("Download gaps as CSV", gaps.to_csv(index=False).encode("utf-8-sig"), "policy-gaps.csv")
+        else:
+            st.success("Every question in this period was answered from the policies.")
+
+        left, right = st.columns(2)
+        with left:
+            st.markdown("##### Most-asked policies")
+            if data["topics"]:
+                topics = pd.DataFrame(data["topics"])
+                st.altair_chart(
+                    alt.Chart(topics)
+                    .mark_bar(color=BLUE)
+                    .encode(
+                        x=alt.X("questions:Q", title="Questions answered"),
+                        y=alt.Y("topic:N", sort="-x", title=None),
+                        tooltip=["topic", "questions", "helpful", "not_helpful"],
+                    )
+                    .properties(height=max(120, 34 * len(topics))),
+                    use_container_width=True,
+                )
+        with right:
+            st.markdown("##### Most-asked sections")
+            if data["top_sections"]:
+                st.dataframe(
+                    pd.DataFrame(data["top_sections"]),
+                    hide_index=True,
+                    use_container_width=True,
+                    column_config={"topic": "Policy", "section": "Section", "questions": st.column_config.NumberColumn("Questions")},
+                )
+
+        if data["not_helpful"]:
+            st.markdown("##### Answers rated not helpful")
+            for item in data["not_helpful"]:
+                with st.container(border=True):
+                    st.markdown(f"<div dir='auto'><b>{html.escape(item['question'])}</b></div>", unsafe_allow_html=True)
+                    if item["comment"]:
+                        st.markdown(f"<div dir='auto'>💬 {html.escape(item['comment'])}</div>", unsafe_allow_html=True)
+                    st.caption(f"{item['topic'] or 'No source'} · {item['asked_at'][:16].replace('T', ' ')} UTC")
 
 with tab_eval:
     ev = api.evaluation()
