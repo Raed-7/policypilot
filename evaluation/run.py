@@ -7,6 +7,7 @@
 import argparse
 import itertools
 import json
+import re
 import platform
 import time
 from datetime import datetime, timezone
@@ -27,8 +28,9 @@ from policypilot.conversation import contextualise
 from policypilot.chunking import chunk_document
 from policypilot.config import ROOT_DIR, Settings
 from policypilot.embeddings import SentenceTransformerEmbedder
-from policypilot.generation import ExtractiveGenerator
+from policypilot.generation import ExtractiveGenerator, strip_citations
 from policypilot.ingestion import load_directory
+from policypilot.language import MarianTranslator
 from policypilot.llm import build_provider
 from policypilot.pipeline import PolicyPilot
 from policypilot.retrieval import CrossEncoderReranker, Retriever
@@ -36,6 +38,7 @@ from policypilot.vectorstore import VectorStore
 
 DATASET = Path(__file__).parent / "dataset.jsonl"
 FOLLOWUPS = Path(__file__).parent / "followups.jsonl"
+ARABIC = Path(__file__).parent / "arabic.jsonl"
 RESULTS = Path(__file__).parent / "results"
 EMBEDDING_MODELS = ["BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2"]
 STRATEGIES = ["section", "fixed"]
@@ -46,6 +49,7 @@ FAST_RERANKER = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 LARGE_RERANKER = "BAAI/bge-reranker-base"
 LARGE_RERANKER_TOP_CONFIGS = 6
 RETRIEVE_DEPTH = 10
+CANDIDATE_TRANSLATIONS = 3
 
 
 def load_dataset(path: Path = DATASET) -> list[dict]:
@@ -189,6 +193,66 @@ def evaluate_followups(pipeline: PolicyPilot, examples: list[dict]) -> dict:
     return out
 
 
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _cross_lingual_run(pipeline: PolicyPilot, examples: list[dict], by_id: dict[str, dict], arabic: bool) -> dict:
+    ranks, facts, cited, figures, latencies, rows = [], [], [], [], [], []
+    answered = refused = 0
+    for ex in examples:
+        ref = by_id[ex["ref"]]
+        answer = pipeline.ask(ex["question"] if arabic else ref["question"])
+        english = answer.answer_original or answer.answer
+        latencies.append(answer.latency_ms["total"])
+        if ref["answerable"]:
+            hits = pipeline.retriever.retrieve(answer.search_query, k=RETRIEVE_DEPTH, threshold=-1.0, mode=pipeline.settings.retrieval_mode)
+            ranks.append(first_relevant_rank([h.chunk for h in hits], ref))
+            if answer.answerable:
+                answered += 1
+                facts.append(fact_recall(english, ref["expected_facts"]))
+                cited.append(any(c.source == ref["source"] and (ref.get("page") is None or c.page == ref["page"]) for c in answer.citations))
+                numbers = _NUMBER.findall(strip_citations(english))
+                if arabic and numbers:
+                    figures.append(float(np.mean([n in answer.answer for n in numbers])))
+        else:
+            refused += not answer.answerable
+        rows.append({"id": ex["id"], "question": ex["question"] if arabic else ref["question"], "search_query": answer.search_query,
+                     "answerable": answer.answerable, "answer": answer.answer, "answer_english": answer.answer_original})
+    n_answerable = sum(by_id[e["ref"]]["answerable"] for e in examples)
+    return {
+        "recall@1": recall_at_k(ranks, 1),
+        "recall@5": recall_at_k(ranks, 5),
+        "answer_rate": answered / n_answerable,
+        "correct_refusal_rate": refused / (len(examples) - n_answerable),
+        "fact_recall": float(np.mean(facts)) if facts else 0.0,
+        "citation_accuracy": float(np.mean(cited)) if cited else 0.0,
+        "figures_preserved": float(np.mean(figures)) if figures else None,
+        "latency_ms_p50": percentile(latencies, 50),
+        "rows": rows,
+    }
+
+
+def evaluate_arabic(pipeline: PolicyPilot, examples: list[dict], by_id: dict[str, dict]) -> dict:
+    """Ask Arabic translations of evaluation questions and compare translation strategies with the English originals."""
+    translator = pipeline.translator or MarianTranslator()
+
+    def variant(translation: bool, candidates: int) -> PolicyPilot:
+        settings = pipeline.settings.model_copy(update={"translation": translation, "translation_candidates": candidates})
+        pp = PolicyPilot(settings, embedder=pipeline.embedder, store=pipeline.store, llm=None,
+                         reranker=pipeline.retriever.reranker, translator=translator if translation else None)
+        pp.retriever.refresh()
+        return pp
+
+    runs = {
+        "english": _cross_lingual_run(variant(True, 1), examples, by_id, arabic=False),
+        "arabic_untranslated": _cross_lingual_run(variant(False, 1), examples, by_id, arabic=True),
+        "arabic_single_translation": _cross_lingual_run(variant(True, 1), examples, by_id, arabic=True),
+        "arabic_translation_candidates": _cross_lingual_run(variant(True, CANDIDATE_TRANSLATIONS), examples, by_id, arabic=True),
+    }
+    runs["candidates"] = CANDIDATE_TRANSLATIONS
+    return runs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="evaluate only the default embedding model")
@@ -279,6 +343,11 @@ def main() -> None:
         result = evaluate_answers(pipeline, examples, embedders[EMBEDDING_MODELS[0]])
         if provider is None:
             followups = evaluate_followups(pipeline, load_dataset(FOLLOWUPS))
+            arabic = evaluate_arabic(pipeline, load_dataset(ARABIC), {e["id"]: e for e in examples})
+            for key in ("english", "arabic_untranslated", "arabic_single_translation", "arabic_translation_candidates"):
+                a = arabic[key]
+                print(f"{key:32s} R@5 {a['recall@5']:.2f}, answer rate {a['answer_rate']:.2f}, "
+                      f"correct refusals {a['correct_refusal_rate']:.2f}, fact recall {a['fact_recall']:.2f}")
             f = followups["with_history"]
             print(f"follow-ups: R@5 {followups['without_history']['recall@5']:.2f} -> {f['recall@5']:.2f}, "
                   f"fact recall {followups['without_history']['fact_recall']:.2f} -> {f['fact_recall']:.2f}")
@@ -297,6 +366,7 @@ def main() -> None:
         "threshold_calibration": calibration,
         "end_to_end": end_to_end,
         "followups": followups,
+        "arabic": arabic,
     }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "latest.json").write_text(json.dumps(results, indent=2))
