@@ -15,6 +15,8 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
+    && python -c "from transformers import MarianMTModel, MarianTokenizer; \
+[(MarianTokenizer.from_pretrained(m), MarianMTModel.from_pretrained(m)) for m in ('Helsinki-NLP/opus-mt-ar-en', 'Helsinki-NLP/opus-mt-en-ar')]" \
     && chmod -R a+rX /opt/hf-cache
 ENV HF_HUB_OFFLINE=1 \
     EMBEDDING_MODEL=${EMBEDDING_MODEL} \
