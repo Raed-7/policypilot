@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     seed_sample_docs: bool = True
     max_upload_mb: int = 25
     results_dir: Path = ROOT_DIR / "evaluation" / "results"
+    log_questions: bool = True
+    analytics_db: Path = ROOT_DIR / "data" / "analytics" / "policypilot.sqlite3"
 
 
 @lru_cache

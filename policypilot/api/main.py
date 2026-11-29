@@ -2,7 +2,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
@@ -11,6 +11,7 @@ from policypilot.api.schemas import (
     AskRequest,
     AskResponse,
     DocumentOut,
+    FeedbackRequest,
     HealthResponse,
     IngestOut,
     SearchRequest,
@@ -18,6 +19,7 @@ from policypilot.api.schemas import (
     SourceOut,
     UploadResponse,
 )
+from policypilot.analytics import InteractionLog
 from policypilot.config import get_settings
 from policypilot.ingestion import SUPPORTED_EXTENSIONS, UnsupportedFileType
 from policypilot.models import RetrievedChunk
@@ -47,13 +49,16 @@ def _source(
     )
 
 
-def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
+def create_app(pipeline: PolicyPilot | None = None, interaction_log: InteractionLog | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.log = interaction_log
         if pipeline is not None:
             app.state.pipeline = pipeline
         else:
             settings = get_settings()
+            if settings.log_questions and interaction_log is None:
+                app.state.log = InteractionLog(settings.analytics_db)
             app.state.pipeline = PolicyPilot(settings)
             if settings.seed_sample_docs and app.state.pipeline.store.count() == 0 and settings.sample_docs_dir.exists():
                 results = app.state.pipeline.ingest_directory(settings.sample_docs_dir)
@@ -70,6 +75,14 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
 
     def get_pipeline(request: Request) -> PolicyPilot:
         return request.app.state.pipeline
+
+    def get_log(request: Request) -> InteractionLog | None:
+        return request.app.state.log
+
+    def require_log(log: InteractionLog | None = Depends(get_log)) -> InteractionLog:
+        if log is None:
+            raise HTTPException(status_code=404, detail="Question logging is turned off (LOG_QUESTIONS=false).")
+        return log
 
     @app.get("/health", response_model=HealthResponse)
     def health(pp: PolicyPilot = Depends(get_pipeline)):
@@ -127,7 +140,7 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
         hits = pp.search(req.query, req.top_k, req.threshold, req.mode)
         return SearchResponse(query=req.query, results=[_source(i, h) for i, h in enumerate(hits, start=1)])
 
-    def _answer_response(answer: Answer, threshold: float) -> AskResponse:
+    def _answer_response(answer: Answer, threshold: float, log: InteractionLog | None = None) -> AskResponse:
         cited = {c.index for c in answer.citations}
         sources = [
             _source(i, ctx, i in cited, answer.support[i - 1], threshold) for i, ctx in enumerate(answer.contexts, start=1)
@@ -146,19 +159,20 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
             model=answer.model,
             latency_ms=answer.latency_ms,
             warnings=answer.warnings,
+            interaction_id=log.record(answer) if log else None,
         )
 
     @app.post("/ask", response_model=AskResponse)
-    def ask(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
+    def ask(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline), log: InteractionLog | None = Depends(get_log)):
         answer = pp.ask(req.question, req.top_k, req.threshold, req.mode, history=req.history)
-        return _answer_response(answer, pp.settings.evidence_threshold)
+        return _answer_response(answer, pp.settings.evidence_threshold, log)
 
     @app.post(
         "/ask/stream",
         response_class=StreamingResponse,
         responses={200: {"content": {"application/x-ndjson": {}}, "description": "One JSON event per line."}},
     )
-    def ask_stream(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline)):
+    def ask_stream(req: AskRequest, pp: PolicyPilot = Depends(get_pipeline), log: InteractionLog | None = Depends(get_log)):
         """Stream an answer as newline-delimited JSON events.
 
         `sources` arrives first, with the retrieved passages and their support scores; `delta`
@@ -183,10 +197,21 @@ def create_app(pipeline: PolicyPilot | None = None) -> FastAPI:
                 elif event["type"] == "delta":
                     payload = event
                 else:
-                    payload = {"type": "answer", **_answer_response(event["answer"], threshold).model_dump()}
+                    payload = {"type": "answer", **_answer_response(event["answer"], threshold, log).model_dump()}
                 yield json.dumps(payload, ensure_ascii=False) + "\n"
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    @app.post("/feedback", status_code=201)
+    def feedback(req: FeedbackRequest, log: InteractionLog = Depends(require_log)):
+        if not log.add_feedback(req.interaction_id, req.helpful, req.comment):
+            raise HTTPException(status_code=404, detail="Unknown interaction_id")
+        return {"interaction_id": req.interaction_id, "helpful": req.helpful}
+
+    @app.get("/insights")
+    def insights(days: int = Query(30, ge=1, le=365), log: InteractionLog = Depends(require_log)):
+        """Usage summary for HR: questions asked, topics, answers rated unhelpful and questions the policies don't cover."""
+        return log.insights(days)
 
     @app.get("/evaluation")
     def evaluation(pp: PolicyPilot = Depends(get_pipeline)):

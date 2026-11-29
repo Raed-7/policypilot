@@ -48,6 +48,7 @@ class AskResponse(BaseModel):
     model: str
     latency_ms: dict[str, float]
     warnings: list[str]
+    interaction_id: str | None = Field(None, description="Pass to /feedback to rate this answer.")
 
 
 class SearchResponse(BaseModel):
@@ -85,3 +86,9 @@ class HealthResponse(BaseModel):
     retrieval_mode: str
     documents: int
     chunks: int
+
+
+class FeedbackRequest(BaseModel):
+    interaction_id: str = Field(..., min_length=1, max_length=64)
+    helpful: bool
+    comment: str = Field("", max_length=1000)

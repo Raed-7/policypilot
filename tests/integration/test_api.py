@@ -3,13 +3,14 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from policypilot.analytics import InteractionLog
 from policypilot.api.main import create_app
 from tests.conftest import SAMPLE_DOCS
 
 
 @pytest.fixture
 def client(indexed_pipeline):
-    with TestClient(create_app(indexed_pipeline)) as c:
+    with TestClient(create_app(indexed_pipeline, InteractionLog())) as c:
         yield c
 
 
@@ -64,7 +65,8 @@ def test_ask_stream_sends_sources_text_and_final_answer(client):
     assert final["type"] == "answer"
     assert "".join(d["text"] for d in deltas).strip() == final["answer"]
     assert final == {"type": "answer", **client.post("/ask", json={"question": question}).json()} | {
-        "latency_ms": final["latency_ms"]
+        "latency_ms": final["latency_ms"],
+        "interaction_id": final["interaction_id"],
     }
 
 
@@ -119,3 +121,37 @@ def test_ask_reports_question_language(client):
     assert body["language"] == "ar"
     assert any("Translation is turned off" in w for w in body["warnings"])
     assert client.post("/ask", json={"question": "How much is the home office allowance?"}).json()["language"] == "en"
+
+
+def test_feedback_and_insights(client):
+    answered = client.post("/ask", json={"question": "How many days of annual leave do full-time employees get?"}).json()
+    assert answered["interaction_id"]
+    r = client.post("/feedback", json={"interaction_id": answered["interaction_id"], "helpful": False, "comment": "Too long"})
+    assert r.status_code == 201
+    for _ in range(2):
+        client.post("/ask", json={"question": "zebra quantum spaceship telescope", "threshold": 0.9})
+
+    insights = client.get("/insights").json()
+    assert insights["totals"]["questions"] == 3
+    assert insights["totals"]["unanswered"] == 2
+    assert insights["totals"]["helpful_rate"] == 0.0
+    assert insights["unanswered"][0]["count"] == 2
+    assert insights["not_helpful"][0]["comment"] == "Too long"
+    assert insights["topics"][0]["topic"] == "Halden Analytics Employee Handbook"
+
+
+def test_feedback_for_unknown_answer_is_rejected(client):
+    assert client.post("/feedback", json={"interaction_id": "missing", "helpful": True}).status_code == 404
+
+
+def test_streamed_answers_are_logged(client):
+    with client.stream("POST", "/ask/stream", json={"question": "How much can I claim for a home desk and chair?"}) as r:
+        final = [json.loads(line) for line in r.iter_lines() if line][-1]
+    assert final["interaction_id"]
+    assert client.get("/insights").json()["totals"]["questions"] == 1
+
+
+def test_insights_unavailable_when_logging_is_off(indexed_pipeline):
+    with TestClient(create_app(indexed_pipeline)) as c:
+        assert c.get("/insights").status_code == 404
+        assert c.post("/ask", json={"question": "How much is the home office allowance?"}).json()["interaction_id"] is None
