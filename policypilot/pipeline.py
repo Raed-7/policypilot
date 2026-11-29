@@ -199,12 +199,11 @@ class PolicyPilot:
         language = detect_language(question)
         min_evidence = self.settings.evidence_threshold if evidence_threshold is None else evidence_threshold
         rewriter = self.llm_generator.provider if self.llm_generator else None
-        candidates, earlier = [question], list(history or [])
+        candidates, earlier = [question], [self._to_english(h) for h in history or []]
         if language != "en":
             if self.translator:
                 n = self.settings.translation_candidates
                 candidates = translation_candidates(self.translator, question, language, "en", n)
-                earlier = [self._to_english(h) for h in earlier]
             else:
                 warnings.append("Translation is turned off, so the question was searched as written.")
 

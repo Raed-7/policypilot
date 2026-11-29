@@ -213,3 +213,10 @@ def test_arabic_without_translator_warns(settings, embedder, store):
     answer = arabic_pipeline(settings, embedder, store, None).ask("كم يوم إجازة سنوية أحصل عليها؟")
     assert answer.language == "ar"
     assert any("Translation is turned off" in w for w in answer.warnings)
+
+
+def test_arabic_history_is_translated_for_english_follow_ups(settings, embedder, store):
+    first = "ما هو بدل الأميال لاستخدام سيارتي؟"
+    translator = DictTranslator({first: "What is the mileage rate for using my own car?"})
+    answer = arabic_pipeline(settings, embedder, store, translator).ask("And after 10,000 miles?", history=[first])
+    assert answer.search_query == "What is the mileage rate for using my own car? And after 10,000 miles?"
