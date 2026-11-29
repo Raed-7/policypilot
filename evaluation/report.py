@@ -87,4 +87,32 @@ def write_report(results: dict, path: Path) -> None:
             f"| With conversation history | {_pct(b['recall@1'])} | {_pct(b['recall@5'])} | {_pct(b['answer_rate'])} | {_pct(b['fact_recall'])} |",
             "",
         ]
+    if results.get("arabic"):
+        ar = results["arabic"]
+        n = len(ar["english"]["rows"])
+        labels = [
+            ("english", "English originals"),
+            ("arabic_untranslated", "Arabic, searched as written"),
+            ("arabic_single_translation", "Arabic, translated to English (default)"),
+            ("arabic_translation_candidates", f"Arabic, best of {ar['candidates']} translations"),
+        ]
+        lines += [
+            "## Arabic questions",
+            "",
+            f"{n} questions written in Arabic (Modern Standard Arabic) about the English documents, each paired with the English "
+            "evaluation question it translates. Fact recall and citation accuracy are checked on the English answer before it is "
+            "translated; \"figures kept\" is the share of numbers in that answer that survive translation into Arabic.",
+            "",
+            "| Setting | Recall@1 | Recall@5 | Answer rate | Correct refusals | Fact recall | Citation accuracy | Figures kept | p50 latency |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for key, label in labels:
+            r = ar[key]
+            figures = "–" if r["figures_preserved"] is None else _pct(r["figures_preserved"])
+            lines.append(
+                f"| {label} | {_pct(r['recall@1'])} | {_pct(r['recall@5'])} | {_pct(r['answer_rate'])} | "
+                f"{_pct(r['correct_refusal_rate'])} | {_pct(r['fact_recall'])} | {_pct(r['citation_accuracy'])} | {figures} | "
+                f"{r['latency_ms_p50']:.0f} ms |"
+            )
+        lines.append("")
     path.write_text("\n".join(lines))
