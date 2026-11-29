@@ -7,6 +7,7 @@ venv/
 .coverage
 htmlcov/
 data/chroma/
+data/analytics/
 data/uploads/
 *.egg-info/
 .DS_Store

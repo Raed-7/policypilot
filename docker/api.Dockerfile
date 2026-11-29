@@ -26,7 +26,7 @@ COPY policypilot ./policypilot
 COPY evaluation ./evaluation
 COPY data/sample_policies ./data/sample_policies
 
-RUN useradd --create-home --uid 1000 app && mkdir -p /app/data/chroma && chown -R app:app /app/data
+RUN useradd --create-home --uid 1000 app && mkdir -p /app/data/chroma /app/data/analytics && chown -R app:app /app/data
 USER app
 
 EXPOSE 8000

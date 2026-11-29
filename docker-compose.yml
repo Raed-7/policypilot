@@ -9,9 +9,11 @@ services:
         required: false
     environment:
       CHROMA_DIR: /app/data/chroma
+      ANALYTICS_DB: /app/data/analytics/policypilot.sqlite3
       OLLAMA_URL: http://ollama:11434
     volumes:
       - chroma-data:/app/data/chroma
+      - analytics-data:/app/data/analytics
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -40,4 +42,5 @@ services:
 
 volumes:
   chroma-data:
+  analytics-data:
   ollama-models:
