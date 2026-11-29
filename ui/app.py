@@ -38,6 +38,8 @@ st.markdown(
 .conf.medium {background:#fff3d6; color:#8a5a00;}
 .conf.low {background:#f1f3f6; color:#596170;}
 .answer {font-size: 1.04rem; line-height: 1.65;}
+.caret {color:#257de0; animation: blink 1s step-end infinite;}
+@keyframes blink {50% {opacity: 0;}}
 .badges {display:flex; gap:.4rem; flex-wrap:wrap; margin:.6rem 0 .2rem;}
 .badge {font-size:.76rem; padding:.15rem .55rem; border-radius:999px; background:#f1f3f6; color:#3c4350; border:1px solid #e3e6eb;}
 .badge.good {background:#e9f7ec; color:#0a6b1b; border-color:#cbeed2;}
@@ -254,12 +256,28 @@ with tab_ask:
         with chat_box.chat_message("user", avatar="🧑"):
             st.markdown(question)
         with chat_box.chat_message("assistant", avatar="🧭"):
-            with st.spinner("Searching your policies…"):
-                try:
-                    response = api.ask(question, top_k=top_k, mode=mode, history=history or None)
-                except api.APIError as exc:
-                    st.error(str(exc))
-                    st.stop()
+            status_line, live = st.empty(), st.empty()
+            status_line.caption("Searching your policies…")
+            response, partial, sources = None, "", []
+            try:
+                for event in api.ask_stream(question, top_k=top_k, mode=mode, history=history or None):
+                    if event["type"] == "sources":
+                        sources = event["sources"]
+                        if event["passes_gate"]:
+                            status_line.caption(f"Found evidence in {len(sources)} passages. Writing the answer…")
+                    elif event["type"] == "delta":
+                        partial += event["text"]
+                        live.markdown(
+                            f'<div class="answer">{render_answer_text(partial, sources)}<span class="caret">▍</span></div>',
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        response = event
+            except api.APIError as exc:
+                st.error(str(exc))
+                st.stop()
+            status_line.empty()
+            live.empty()
             render_response(response)
         st.session_state.messages.append({"role": "assistant", "response": response})
 

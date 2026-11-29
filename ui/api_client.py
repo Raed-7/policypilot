@@ -1,3 +1,4 @@
+import json
 import os
 
 import httpx
@@ -41,6 +42,21 @@ def delete(doc_id: str) -> dict:
 
 def ask(question: str, **params) -> dict:
     return _request("POST", "/ask", json={"question": question, **{k: v for k, v in params.items() if v is not None}})
+
+
+def ask_stream(question: str, **params):
+    """Yield the events of a streamed answer: sources, then text deltas, then the full answer."""
+    body = {"question": question, **{k: v for k, v in params.items() if v is not None}}
+    try:
+        with httpx.stream("POST", f"{API_URL}/ask/stream", json=body, timeout=180.0) as response:
+            if response.status_code >= 400:
+                response.read()
+                raise APIError(response.text)
+            for line in response.iter_lines():
+                if line.strip():
+                    yield json.loads(line)
+    except httpx.HTTPError as exc:
+        raise APIError(f"Cannot reach the PolicyPilot API at {API_URL}") from exc
 
 
 def search(query: str, **params) -> dict:
