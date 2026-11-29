@@ -9,7 +9,8 @@ _LEADING_CUES = re.compile(
     r"are they|can i also|and if|what else|anything else|who do i|where do i|how do i)\b",
     re.IGNORECASE,
 )
-_REFERENCES = re.compile(r"\b(it|its|that|this|those|these|they|them|there|then|one|ones|same|any)\b", re.IGNORECASE)
+_REFERENCES = re.compile(r"\b(it|its|that|this|those|these|they|them|then|one|ones|same|any)\b", re.IGNORECASE)
+_EXISTENTIAL = re.compile(r"^(is|are|was|were) there\b", re.IGNORECASE)
 _WORDS = re.compile(r"[\w£$%'-]+")
 
 REWRITE_PROMPT = """Rewrite the user's latest question so it can be understood without the conversation.
@@ -30,6 +31,8 @@ def is_follow_up(question: str) -> bool:
         return False
     if _LEADING_CUES.match(question.strip()):
         return True
+    if _EXISTENTIAL.match(question.strip()):
+        return False
     return len(words) <= 7 and bool(_REFERENCES.search(question))
 
 

@@ -28,6 +28,8 @@ def test_detects_follow_ups(question):
     "question",
     [
         "How many days of annual leave do I get?",
+        "Is there a company car scheme?",
+        "Are there any parking spaces?",
         "What is the mileage rate for using my own car on business trips to clients?",
         "",
     ],
