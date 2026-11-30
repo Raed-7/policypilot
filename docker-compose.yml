@@ -18,15 +18,13 @@ services:
       - "8000:8000"
     restart: unless-stopped
 
-  ui:
+  web:
     build:
       context: .
-      dockerfile: docker/ui.Dockerfile
-    image: policypilot-ui
-    environment:
-      API_URL: http://api:8000
+      dockerfile: docker/web.Dockerfile
+    image: policypilot-web
     ports:
-      - "8501:8501"
+      - "8080:8080"
     depends_on:
       api:
         condition: service_healthy

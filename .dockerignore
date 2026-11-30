@@ -10,3 +10,5 @@ data/uploads
 tests
 docs
 scripts
+web/node_modules
+web/dist

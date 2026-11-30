@@ -1,16 +1,20 @@
 PYTHON ?= python
 
-.PHONY: install api ui test test-fast eval pdfs up down logs
+.PHONY: install web-install api web test test-fast eval pdfs up down logs
 
 install:
 	$(PYTHON) -m pip install --index-url https://download.pytorch.org/whl/cpu torch
 	$(PYTHON) -m pip install -r requirements-dev.txt
+	cd web && npm ci
 
 api:
 	uvicorn policypilot.api.main:app --reload --port 8000
 
-ui:
-	cd ui && API_URL=http://localhost:8000 streamlit run app.py
+web-install:
+	cd web && npm ci
+
+web:
+	cd web && npm run dev
 
 test:
 	$(PYTHON) -m pytest
