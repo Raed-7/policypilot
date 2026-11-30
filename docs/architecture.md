@@ -54,7 +54,7 @@ flowchart LR
 | `generation.py` | Prompted LLM generation and an extractive answerer that quotes the best-matching retrieved sentences. Also parses and validates `[n]` citations and detects refusals. |
 | `pipeline.py` | Orchestrates ingestion and question answering as a stream of events (sources, text deltas, final answer), applies the evidence gate, scores each cited passage, falls back to the extractive answerer when an LLM call fails, and records per-stage latency. |
 | `api/` | FastAPI service: `/ask` and `/ask/stream` (with optional conversation history), `/feedback`, `/insights`, `/search`, `/documents` (upload, list, delete), `/health`, `/evaluation`. |
-| `ui/` | Streamlit client of the API: streaming chat with inline citations and confidence, feedback buttons, a retrieval explorer, an HR insights view and an evaluation dashboard. |
+| `web/` | React and TypeScript client of the API, built with Vite and Tailwind CSS. It reads `/ask/stream` as newline-delimited JSON and renders the answer as it arrives, with citation chips coloured by confidence that scroll to the highlighted passage. It also has feedback buttons, document upload, a retrieval explorer, an HR insights view and an evaluation dashboard. In Docker it is served by nginx, which proxies `/api` to the FastAPI service with response buffering off so streaming reaches the browser. |
 | `evaluation/` | Labelled question set, metrics, configuration grid search and threshold calibration. |
 
 ## Design decisions

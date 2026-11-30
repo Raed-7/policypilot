@@ -21,7 +21,8 @@ Staff lose time hunting through handbooks, expense rules and IT policies, and HR
 - **Insights for HR**: staff rate answers as helpful or not, and an insights view shows question volume, answer rate, the most-asked policies, unhelpful answers with comments, and the questions the documents could not answer, grouped across both languages. Stored in SQLite.
 - **Measured, not guessed**: a labelled set of 70 questions plus 36 in Arabic, a 96-configuration grid over embedding model, chunking strategy, chunk size, overlap, retrieval mode and re-ranker, and threshold calibration. The defaults come from these results.
 - **Works without an API key**: pluggable Groq, Gemini and Ollama backends, with a deterministic extractive answerer that is used when no key is configured or when the LLM call fails.
-- **Ready to run**: FastAPI service, Streamlit interface, Docker Compose with persistent volumes, 154 tests and a CI workflow.
+- **A web app people would actually use**: a React and TypeScript front end with streaming chat, citation chips coloured by confidence that jump to the highlighted source passage, right-to-left Arabic, light and dark themes, a mobile layout, document upload, a retrieval explorer and dashboards for HR insights and evaluation.
+- **Ready to run**: FastAPI service, nginx-served front end, Docker Compose with persistent volumes, 155 tests and a CI workflow that type-checks and builds the web app.
 
 ## Results
 
@@ -37,7 +38,7 @@ Measured on 70 hand-labelled questions (60 answerable, 10 deliberately unanswera
 
 | Answer rate | Correct refusals | Fact recall | Citation accuracy | p50 latency |
 |---:|---:|---:|---:|---:|
-| 81.7% | 100% | 88.8% | 100% | 107 ms |
+| 81.7% | 100% | 88.8% | 100% | 120 ms |
 
 What the experiments showed:
 
@@ -45,7 +46,7 @@ What the experiments showed:
 - **The smaller model won.** `all-MiniLM-L6-v2` scored the best MRR (0.969), and is faster to run than `bge-small-en-v1.5`.
 - **Re-ranking makes retrieval robust, but the tuned setup doesn't need it.** The `ms-marco-MiniLM-L-6-v2` cross-encoder improved MRR@10 in 40 of 48 configurations (mean 0.902 to 0.933, worst case 0.837 to 0.897), with most of the gain on dense-only search. On the best configuration it lowered MRR from 0.969 to 0.897 and added about 100 ms per query, so it is off by default and can be enabled with `RERANKER_MODEL`. The larger `bge-reranker-base` did worse than the small one on this corpus.
 - **Follow-ups need context.** Asked on their own, questions like "And elsewhere in the UK?" were answered 2 times out of 10. With the previous question carried into the search they were all answered, with Recall@5 rising from 80% to 100%.
-- **Translate the question, keep the English pipeline.** Arabic questions searched as written against the English index found the right passage in the top five only 36% of the time and none were answered. Translated to English first, Recall@5 was 100% and 89% were answered, close to the 93% for the same questions in English, with 95% of figures (amounts, days, times) surviving translation of the answer back to Arabic. Trying the top three translations and keeping the best-supported one gave no gain and was slower, so it is off. One of eight unanswerable Arabic questions was answered wrongly after a mistranslation ("sabbatical" became "full-time leave").
+- **Translate the question, keep the English pipeline.** Arabic questions searched as written against the English index found the right passage in the top five only 36% of the time and none were answered. Translated to English first, Recall@5 was 100% and 89% were answered, close to the 93% for the same questions in English, with 97% of figures (amounts, days, times) surviving translation of the answer back to Arabic. Trying the top three translations and keeping the best-supported one gave no gain and was slower, so it is off. One of eight unanswerable Arabic questions was answered wrongly after a mistranslation ("sabbatical" became "full-time leave").
 - **Sentence-level evidence is a better refusal signal than chunk similarity.** It separated answerable from unanswerable questions with ROC AUC 0.937, against 0.883 for top-chunk similarity, because one relevant sentence gets diluted inside a long chunk.
 - **The trade-off is deliberate.** The threshold refuses every unanswerable question at the cost of declining about one in five answerable ones that are phrased far from the policy wording. For policy guidance, "check with HR" is a better failure than a confident wrong answer.
 
@@ -62,7 +63,7 @@ cp .env.example .env          # optional: add GROQ_API_KEY or GEMINI_API_KEY
 docker compose up --build
 ```
 
-- Web app: http://localhost:8501
+- Web app: http://localhost:8080
 - API docs: http://localhost:8000/docs
 
 On first start the API indexes the sample policies in `data/sample_policies`. Uploaded documents and the index are stored in the `chroma-data` volume and survive restarts. To use a local model instead of a hosted one, set `LLM_PROVIDER=ollama` and run `docker compose --profile ollama up`, then `docker compose exec ollama ollama pull llama3.2`.
@@ -71,9 +72,9 @@ On first start the API indexes the sample policies in `data/sample_policies`. Up
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-make install                  # CPU PyTorch + dependencies
+make install                  # CPU PyTorch, Python and web dependencies (needs Node 20+)
 make api                      # FastAPI on :8000
-make ui                       # Streamlit on :8501 (second terminal)
+make web                      # web app with hot reload on :5173 (second terminal)
 make test                     # full test suite
 make eval                     # rerun the evaluation and rewrite the report
 ```
@@ -125,13 +126,17 @@ Ask in Arabic the same way: `{"question": "ما هو الحد الأقصى لس�
 
 ## Screenshots
 
-| Asking in Arabic | HR insights |
+| Asking in Arabic | Refusing an uncovered question |
 |---|---|
-| ![Arabic answer](docs/images/arabic.png) | ![HR insights](docs/images/insights.png) |
+| ![Arabic answer](docs/images/arabic.png) | ![Refusal](docs/images/refusal.png) |
 
-| Refusing an uncovered question | Retrieval explorer | Evaluation dashboard |
+| HR insights | Evaluation dashboard |
+|---|---|
+| ![HR insights](docs/images/insights.png) | ![Evaluation](docs/images/evaluation.png) |
+
+| Dark mode | Retrieval explorer | Mobile |
 |---|---|---|
-| ![Refusal](docs/images/refusal.png) | ![Retrieval explorer](docs/images/retrieval.png) | ![Evaluation](docs/images/evaluation.png) |
+| ![Dark mode](docs/images/dark.png) | ![Retrieval explorer](docs/images/retrieval.png) | ![Mobile](docs/images/mobile.png) |
 
 ## How it works
 
@@ -210,14 +215,14 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 
 ```
 $ make test
-154 passed in 14.32s
+155 passed in 14.32s
 ```
 
 - **Unit tests** cover text cleaning, PDF, Word, HTML, Markdown and text loading, chunking edge cases, BM25, rank fusion, re-ranking, retrieval, follow-up detection and rewriting, language detection, citation-preserving translation, the question log and insights, citation parsing, refusal detection, the extractive answerer, each LLM provider's request, response and streaming handling (with HTTP mocked) and the evaluation metrics.
 - **Integration tests** cover the pipeline (re-ingestion, document replacement, LLM failure fallback, streaming and mid-stream failures, Arabic questions, uncited answers) and every API endpoint, using a deterministic hashing embedder so they run in seconds.
 - **Model tests** (`-m slow`) run the real embedding and translation models against the sample documents to check answers, citations and refusals in both languages. Skip them with `make test-fast`.
 
-CI runs the test suite and then builds and starts the Docker Compose stack, checking both health endpoints.
+CI runs the test suite, type-checks and builds the web app, then builds and starts the Docker Compose stack and checks the API both directly and through the web server.
 
 ## Project structure
 
@@ -238,7 +243,7 @@ policypilot/
 │   ├── generation.py     # LLM and extractive answering, citations
 │   ├── prompts.py
 │   └── pipeline.py
-├── ui/                   # Streamlit app
+├── web/                  # React + TypeScript front end (Vite, Tailwind CSS, Recharts)
 ├── evaluation/           # dataset, metrics, runner, results
 ├── data/sample_policies/ # fictional company policies
 ├── scripts/              # sample PDF and Word builders
