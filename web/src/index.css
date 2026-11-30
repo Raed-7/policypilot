@@ -1,0 +1,44 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/noto-sans-arabic";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter Variable", "Noto Sans Arabic Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: "Noto Sans Arabic Variable", "Inter Variable", sans-serif;
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --animate-blink: blink 1s step-end infinite;
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-slate-50 text-slate-800 dark:bg-[#0b0d14] dark:text-slate-200; font-feature-settings: "cv11", "ss01"; }
+  [dir="rtl"], :lang(ar) { font-family: var(--font-arabic); }
+  ::selection { @apply bg-brand-200 text-brand-700 dark:bg-brand-500/40 dark:text-white; }
+}
+
+@layer components {
+  .card { @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-12px_rgba(15,23,42,.08)] dark:border-white/[.07] dark:bg-white/[.03] dark:shadow-none; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium; }
+  .btn-ghost { @apply inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-white; }
+  .label { @apply text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500; }
+}
+
+.bg-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgb(99 102 241 / 0.12) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+.scroll-thin { scrollbar-width: thin; scrollbar-color: rgb(148 163 184 / .35) transparent; }
+mark.ev { @apply bg-amber-200/70 text-inherit dark:bg-amber-400/25; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
