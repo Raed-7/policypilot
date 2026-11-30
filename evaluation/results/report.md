@@ -1,6 +1,6 @@
 # Evaluation report
 
-Generated 2026-11-29T02:59:29+00:00 on Python 3.13.18 (x86_64, CPU).
+Generated 2026-11-29T06:17:29+00:00 on Python 3.13.18 (x86_64, CPU).
 
 Dataset: 70 hand-labelled questions (60 answerable, 10 unanswerable) over 7 policy documents.
 
@@ -128,7 +128,7 @@ The threshold is tuned on the same small question set it is reported on, so trea
 
 | Generator | Answer rate | Correct refusals | Fact recall | Citation accuracy | Sentence support | Token precision | p50 latency | p95 latency |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| extractive (sentence-selection) | 81.7% | 100.0% | 88.8% | 100.0% | 100.0% | 100.0% | 107 ms | 159 ms |
+| extractive (sentence-selection) | 81.7% | 100.0% | 88.8% | 100.0% | 100.0% | 100.0% | 120 ms | 173 ms |
 
 - **Answer rate**: answerable questions that received an answer rather than a refusal.
 - **Correct refusals**: unanswerable questions the system declined to answer.
@@ -152,7 +152,7 @@ The threshold is tuned on the same small question set it is reported on, so trea
 
 | Setting | Recall@1 | Recall@5 | Answer rate | Correct refusals | Fact recall | Citation accuracy | Figures kept | p50 latency |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| English originals | 100.0% | 100.0% | 92.9% | 100.0% | 96.2% | 100.0% | – | 113 ms |
-| Arabic, searched as written | 10.7% | 35.7% | 0.0% | 100.0% | 0.0% | 0.0% | – | 12 ms |
-| Arabic, translated to English (default) | 96.4% | 100.0% | 89.3% | 87.5% | 96.0% | 100.0% | 95.4% | 838 ms |
-| Arabic, best of 3 translations | 92.9% | 100.0% | 89.3% | 87.5% | 96.0% | 100.0% | 95.4% | 1032 ms |
+| English originals | 100.0% | 100.0% | 92.9% | 100.0% | 96.2% | 100.0% | – | 137 ms |
+| Arabic, searched as written | 10.7% | 35.7% | 0.0% | 100.0% | 0.0% | 0.0% | – | 15 ms |
+| Arabic, translated to English (default) | 96.4% | 100.0% | 89.3% | 87.5% | 96.0% | 100.0% | 96.7% | 995 ms |
+| Arabic, best of 3 translations | 92.9% | 100.0% | 89.3% | 87.5% | 96.0% | 100.0% | 96.7% | 1148 ms |
