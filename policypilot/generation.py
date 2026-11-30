@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from policypilot.chunking import split_sentences
 from policypilot.embeddings import Embedder
 from policypilot.lexical import tokenize
 from policypilot.llm.base import LLMProvider, stream_text
@@ -77,6 +76,9 @@ class EvidenceAnalysis:
         return max(values, default=0.0)
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
+
+
 class ExtractiveGenerator:
     """Answers by selecting the retrieved sentences most similar to the question.
 
@@ -101,10 +103,19 @@ class ExtractiveGenerator:
             text = item.chunk.text
             if item.chunk.heading and text.startswith(item.chunk.heading + ": "):
                 text = text[len(item.chunk.heading) + 2 :]
-            for pos, sentence in enumerate(split_sentences(text)):
+            # Headings stay attached to the sentence after them for scoring, which helps
+            # matching, and are dropped when the sentence is quoted.
+            for pos, sentence in enumerate(part.strip() for part in _SENTENCE_END.split(text)):
                 if len(sentence.split()) >= 4 and sentence.rstrip()[-1] in ".!?:;)\"'":
                     candidates.append((ctx_index, pos, sentence))
         return candidates
+
+    @staticmethod
+    def _quote(sentence: str) -> str:
+        lines = [line.strip() for line in sentence.split("\n") if line.strip()]
+        while len(lines) > 1 and len(lines[0].split()) <= 8 and lines[0][-1] not in ".!?:;":
+            lines.pop(0)
+        return " ".join(lines)
 
     def analyse(self, question: str, contexts: list[RetrievedChunk]) -> EvidenceAnalysis:
         candidates = self._candidates(contexts)
@@ -143,7 +154,7 @@ class ExtractiveGenerator:
         parts = []
         for i in chosen:
             ctx_index, _, sentence = candidates[i]
-            sentence = sentence.rstrip()
+            sentence = self._quote(sentence).rstrip()
             if sentence[-1] not in ".!?":
                 sentence += "."
             parts.append(f"{sentence} [{ctx_index}]")

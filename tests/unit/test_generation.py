@@ -8,6 +8,7 @@ from policypilot.generation import (
     is_refusal,
     strip_citations,
 )
+from policypilot.chunking import chunk_text
 from policypilot.models import Chunk, RetrievedChunk
 from policypilot.prompts import REFUSAL, SYSTEM_PROMPT, build_user_prompt
 
@@ -76,6 +77,12 @@ def test_extractive_answer_quotes_best_sentence_with_citation(embedder):
 def test_extractive_strips_heading_prefix(embedder):
     ctx = _ctx("Mileage and taxis: You can claim 45p per mile.", heading="Mileage and taxis")
     result = ExtractiveGenerator(embedder).generate("mileage claim", [ctx])
+    assert result.text.startswith("You can claim 45p per mile.")
+
+
+def test_extractive_leaves_out_inline_headings(embedder):
+    text = chunk_text("Hotels\nRooms are capped at £150 per night.\nMileage and taxis\nYou can claim 45p per mile.", size=100, overlap=0)[0]
+    result = ExtractiveGenerator(embedder, margin=0.0).generate("mileage claim per mile", [_ctx(text)])
     assert result.text.startswith("You can claim 45p per mile.")
 
 

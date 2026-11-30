@@ -24,6 +24,16 @@ def _split_long_sentence(sentence: str, size: int) -> list[str]:
     return [" ".join(words[i : i + size]) for i in range(0, len(words), size)]
 
 
+def _join(sentences: list[str]) -> str:
+    """Join sentences with spaces, keeping a line break after headings and other unpunctuated lines."""
+    text = ""
+    for sentence in sentences:
+        if text:
+            text += " " if text[-1] in ".!?:;)\"'" else "\n"
+        text += sentence
+    return text
+
+
 def chunk_text(text: str, size: int, overlap: int) -> list[str]:
     """Pack whole sentences into windows of roughly `size` words.
 
@@ -49,7 +59,7 @@ def chunk_text(text: str, size: int, overlap: int) -> list[str]:
     for sentence in sentences:
         n = word_count(sentence)
         if window and window_words + n > size:
-            chunks.append(" ".join(window))
+            chunks.append(_join(window))
             carried: list[str] = []
             carried_words = 0
             for prev in reversed(window):
@@ -63,7 +73,7 @@ def chunk_text(text: str, size: int, overlap: int) -> list[str]:
         window_words += n
         fresh += 1
     if window and fresh:
-        chunks.append(" ".join(window))
+        chunks.append(_join(window))
     return chunks
 
 
